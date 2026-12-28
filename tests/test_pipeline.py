@@ -394,6 +394,30 @@ def test_long_titles_stay_inside_the_artwork(long_titles):
         assert all(20 < float(a) and float(z) < wide - 20 for a, _, z, _, w in words if w.strip()), page[:300]
 
 
+def test_the_artwork_grows_with_the_title(long_titles):
+    from xml.etree import ElementTree
+
+    from core import ornament as O
+    from core.arabic import Quran, surah_names
+    from core.book import Book
+    from core.word import Word
+
+    drawings = [O.frame('#2a6b5a', h, h / 2) for h in (20, 47.5, 110)] + [O.plate('#2a6b5a', h) for h in (12, 40)]
+    heights = [float(ElementTree.fromstring(x).get('height')[:-2]) for x in drawings]
+    assert heights[:3] == pytest.approx([h + 2 * O.BAND + O.CREST + O.DROP for h in (20, 47.5, 110)])
+    for name in ('crest', 'drop', 'rule', 'tile', 'box', 'side', 'mark', 'end', 'band', 'headpiece'):
+        ElementTree.fromstring(getattr(O, name)('#2a6b5a'))
+
+    b = Book(str(long_titles))
+    word = Word(b, Quran(), surah_names(), '')
+    word.build(str(long_titles / 'art.docx'))
+    tall = lambda x: float(ElementTree.fromstring(x['art']).get('height')[:-2])
+    assert max(map(tall, word.set.values())) > min(map(tall, word.set.values())) + 20
+    with zipfile.ZipFile(long_titles / 'art.docx') as z:
+        xml = z.read('word/document.xml').decode()
+    assert xml.count('behindDoc="1"') == len(word.set)
+
+
 # ---------------------------------------------------------------- Shamela, with a small imitation of it on this computer
 class Library(BaseHTTPRequestHandler):
     """answers like the public service. It is busy the first time, as the real one sometimes is"""

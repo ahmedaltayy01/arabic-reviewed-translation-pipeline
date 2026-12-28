@@ -2,6 +2,8 @@
 
 A skill for Claude that translates an Arabic book, even a scan, into English. Its quotations are looked up in Shamela, and the words that matter are decided by people, in an Excel sheet. There is a one page guide to print or send on: [GUIDE.pdf](GUIDE.pdf).
 
+![A page of a scan, and the same page in English](pages.png)
+
 ![The Excel with the choices of words](excel.png)
 
 ## Add it to Claude, once

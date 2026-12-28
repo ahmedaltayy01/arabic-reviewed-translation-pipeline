@@ -15,6 +15,7 @@ from docx.oxml import parse_xml
 from docx.oxml.ns import nsdecls, qn
 from docx.shared import Mm, Pt, RGBColor
 
+from . import ornament as O
 from .arabic import strip
 from .book import clean
 from .fit import Fit
@@ -24,6 +25,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 FONTS = os.path.join(HERE, '..', 'fonts')
 EN, AR, QF = 'Gentium Book Plus', 'Scheherazade New', 'KFGQPC Uthmanic Script HAFS'
 W = 126
+PT = 0.352778  # a point in mm
+TALL = 1.62  # height of an Arabic line for each point of size, with all its vowel signs
 
 
 def dxa(mm):
@@ -40,6 +43,7 @@ class Word:
         self.bm = 0
         self.ncom = 0
         self.lost = []
+        self.C = '#' + self.M  # as the drawings want it
         self.fit = Fit(book)
 
     # ---------------------------------------------------------------- runs
@@ -267,24 +271,52 @@ class Word:
         ppr.addnext(s) if ppr is not None else p._p.insert(0, s)
         s.addnext(e)
 
-    def pic(self, name, w, before=0, after=0, keep=False):
-        from PIL import Image
+    def layout(self, b):
+        """how a chapter or section heading is set: the sizes, and the height of its artwork. Every line has a fixed height
+        and a width in which it breaks as measured, so that the picture behind it fits"""
+        sizes = (24, 22, 20, 18, 16.5), (16.5, 15.5, 14.5, 13.5)
+        room, gap, foot = 104, 17, 8  # gap: the line with the star; foot: under the text
+        if b.type == 'section':
+            sizes, room, gap, foot = ((18, 17, 16), (13.5, 13, 12.5)), 98, 1, 9
+        ar, ar_n, ar_w = self.fit.choose('Sch', b.printed, room, sizes[0])
+        en, en_n, en_w = self.fit.choose('Gen', b.en, room, sizes[1], 3)
+        sub = 17 * self.fit.lines('Gen', b.sub, room / 12)[0] if b.type == 'chapter' and b.sub else 0
+        star = 3 + ar_n * ar * TALL + gap / 2
+        tall = star + gap / 2 + en_n * en * 1.3 + sub + foot
+        side = lambda wide: max(6, (W - wide - 3) / 2)
+        L = {'ar': (ar, side(ar_w)), 'en': (en, side(en_w)), 'gap': gap, 'foot': foot}
+        if b.type == 'section':
+            return L | {'art': O.plate(self.C, round(tall * PT, 2))}
+        return L | {'art': O.frame(self.C, round(tall * PT, 2), round(star * PT, 2))}
 
-        im = Image.open(os.path.join(HERE, name)).convert('RGBA')
-        if self.M.upper() != 'A8258F':
-            px = im.load()
-            c = tuple(int(self.M[i : i + 2], 16) for i in (0, 2, 4))
-            for y in range(im.size[1]):
-                for x in range(im.size[0]):
-                    r, g, b, a = px[x, y]
-                    if a and max(r, g, b) - min(r, g, b) > 40:
-                        px[x, y] = (*c, a)
-        s = io.BytesIO()
-        im.save(s, 'PNG')
-        s.seek(0)
+    def draw(self):
+        """all pictures of the book, made in one go"""
+        heads = [b for b in self.b.blocks() if b.type == 'section' or b.type == 'chapter' and not b.plain]
+        self.set = {b.id: self.layout(b) for b in heads}
+        self.arts = {name: getattr(O, name)(self.C) for name in ('end', 'headpiece', 'rule')}
+        wanted = sorted({*self.arts.values(), *(x['art'] for x in self.set.values())})
+        self.png = dict(zip(wanted, O.pictures(wanted)))
+
+    def pic(self, name, w, before=0, after=0, keep=False):
         q = self.p(A.CENTER, before, after, keep=keep)
-        q.add_run().add_picture(s, width=Mm(w))
+        q.add_run().add_picture(io.BytesIO(self.png[self.arts[name]]), width=Mm(w))
         return q
+
+    def behind(self, p, art, down=0):
+        """puts a picture as wide as the text behind it. down: points from the top of the paragraph"""
+        shape = p.add_run().add_picture(io.BytesIO(self.png[art]), width=Mm(W))._inline
+        size, frame, graphic = shape.extent, shape.docPr, shape.graphic
+        anchor = parse_xml(
+            f'<wp:anchor {nsdecls("wp", "a")} distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="2" '
+            'behindDoc="1" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/>'
+            '<wp:positionH relativeFrom="column"><wp:posOffset>0</wp:posOffset></wp:positionH>'
+            f'<wp:positionV relativeFrom="paragraph"><wp:posOffset>{int(Pt(down))}</wp:posOffset></wp:positionV>'
+            f'<wp:extent cx="{size.cx}" cy="{size.cy}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/>'
+            '<wp:cNvGraphicFramePr/></wp:anchor>'
+        )
+        anchor.insert(-1, frame)
+        anchor.append(graphic)
+        shape.getparent().replace(shape, anchor)
 
     # ---------------------------------------------------------------- blocks
     def block(self, b):
@@ -341,35 +373,37 @@ class Word:
                 q = self.p(A.CENTER, 0, 21, keep=True, style='Heading 1')
                 self.en(q, e, fl, size=16.5, bold=True, color=self.M)
             else:
-                first = self.pic('strip.png', W - 1, 0, 6, True)
-                H = ('top', 'left', 'right')
-                q = self.p(A.CENTER, 0, 0, 1.1, False, ind=1.8, keep=True, bidi=True)
-                self.border(q, H)
-                self.ar(q, a, self.fit.choose('Sch', a, 114, (22, 20, 18, 16.5))[0], True, self.M)
-                q = self.p(A.CENTER, 0, 0 if b.sub else 13, ind=1.8, keep=True, style='Heading 1')
-                self.border(q, H)
-                size = self.fit.choose('Gen', e, 116, (16.5, 15.5, 14.5, 13.5), 3)[0]
-                self.en(q, e, [] if b.sub else fl, size=size, bold=True, color=self.M)
+                X = self.set[b.id]
+                first = self.p(line=(O.CREST + O.BAND) / PT + 3, keep=True)
+                self.behind(first, X['art'])
+                size, side = X['ar']
+                q = self.p(A.CENTER, 0, 0, size * TALL, ind=side, keep=True, bidi=True)
+                self.ar(q, a, size, True, self.M)
+                size, side = X['en']
+                foot = X['foot'] + (O.BAND + O.DROP) / PT + 5
+                q = self.p(A.CENTER, X['gap'], 0 if b.sub else foot, size * 1.3, ind=side, keep=True, style='Heading 1')
+                self.en(q, e, [] if b.sub else fl, size=size, bold=True, color=self.K)
                 if b.sub:
-                    q = self.p(A.CENTER, 0, 13, ind=1.8, keep=True)
-                    self.border(q, H)
-                    self.en(q, b.sub, [x for x in fl if clean(x.used) in clean(b.sub)], size=12, bold=True)
+                    q = self.p(A.CENTER, 0, foot, 17, ind=11, keep=True)
+                    self.en(q, b.sub, [x for x in fl if clean(x.used) in clean(b.sub)], size=12, italic=True)
         elif t == 'section':
-            first = self.p(A.CENTER, 14, 0, 1.05, False, ind=1.8, keep=True, bidi=True)
-            S = ('top', 'left', 'right', 'bottom')
-            self.border(first, S, 'double', 6, self.M, 4)
-            self.ar(first, a, self.fit.choose('Sch', a, 114, (17.5, 16.5, 15.5))[0], True, self.M)
-            q = self.p(A.CENTER, 0, 12, ind=1.8, keep=True, style='Heading 2')
-            self.border(q, S, 'double', 6, self.M, 4)
-            size = self.fit.choose('Gen', e, 114, (13.5, 13, 12.5), 3)[0]
-            self.en(q, e, fl, size=size, bold=True, color=self.M)
+            X = self.set[b.id]
+            first = self.p(line=15, keep=True)
+            self.behind(first, X['art'], 12)
+            size, side = X['ar']
+            q = self.p(A.CENTER, 0, 0, size * TALL, ind=side, keep=True, bidi=True)
+            self.ar(q, a, size, True, self.M)
+            size, side = X['en']
+            q = self.p(A.CENTER, X['gap'], X['foot'] + 11, size * 1.3, ind=side, keep=True, style='Heading 2')
+            self.en(q, e, fl, size=size, bold=True, color=self.K)
         elif t == 'item':
             first = self.p(A.LEFT, 11, 0, 1, False, keep=True, bidi=True)
+            self.border(first, ('bottom',), 'single', 3, O.pale(self.C, 0.5).lstrip('#').upper(), 3)
             self.ar(first, a, 16.5, True, self.M)
-            q = self.p(A.LEFT, 0, 4, keep=True, style='Heading 3')
+            q = self.p(A.LEFT, 4, 4, keep=True, style='Heading 3')
             self.en(q, e, fl, size=12.5, bold=True, color=self.M)
         elif t == 'ornament':
-            self.pic('end.png', 44, 15)
+            self.pic('end', 44, 15)
         elif t == 'date':
             q = self.p(A.RIGHT, 14)
             self.en(q, e)
@@ -462,26 +496,30 @@ class Word:
         c = self.b.cfg
         T, P, E = c['title'], c['people'], c['edition']
 
-        def L(t, size, line, after=0, before=0, bold=False, color=None, arabic=False):
-            q = self.p(A.CENTER, before, after, line, bidi=arabic)
+        def L(t, size, line, after=0, before=0, bold=False, color=None, arabic=False, wide=0):
+            q = self.p(A.CENTER, before, after, line, bidi=arabic, ind=max(0, (W - wide - 3) / 2) if wide else 0)
             self.ar(q, t, size, bold, color) if arabic else self.en(q, t, size=size, bold=bold, color=color)
 
-        # the usual title takes 92 + 68 + 2 x 27 points. A longer one gets smaller type, so that the page is still enough
-        tall = lambda parts: sum(n * s * h for (_, s, n, _), h in zip(parts, (1.62, 1.75, 1.35)))
-        parts = self.fit.cover(c, W - 4, lambda parts: tall(parts) + 14 * len(T.get('note', [])) <= 250)
-        (ar_1, s1, n1, _), (ar_2, s2, _, _), (title, s3, _, _) = parts
-        L(ar_1[0], s1, s1 * 1.62, before=20, bold=True, arabic=True)
+        # a longer title gets smaller type, so that everything still has its place on one page of 541 points
+        others = 306 + 14 * len(E.get('source', [])) + 18 * len(T.get('note', []))
+        tall = lambda parts: sum(n * s * h for (_, s, n, _), h in zip(parts, (TALL + 0.3, 1.75, 1.35)))
+        parts = self.fit.cover(c, W - 4, lambda parts: others + tall(parts) <= 541)
+        (ar_1, s1, n1, w1), (ar_2, s2, n2, w2), (title, s3, n3, w3) = parts
+        w1, w2, w3 = (w if n > 1 else 0 for n, w in ((n1, w1), (n2, w2), (n3, w3)))  # lines of about the same length
+        self.pic('headpiece', 106)
+        L(ar_1[0], s1, s1 * TALL, before=10, bold=True, arabic=True, wide=w1)
         if ar_2[0]:
-            L(ar_2[0], s2, s2 * 1.75, 18 if n1 == 1 else 18 + s1 / 5, bold=True, color=self.M, arabic=True)
+            L(ar_2[0], s2, s2 * 1.75, 18, 0 if n1 == 1 else s1 / 3, bold=True, color=self.M, arabic=True, wide=w2)
         for x in title:
-            L(x, s3, s3 * 1.35, bold=True)
+            L(x, s3, s3 * 1.35, bold=True, wide=w3)
         for k, x in enumerate(T.get('note', [])):
             L(x, 12, 18, before=14 if k == 0 else 0)
-        L('تَأْلِيفُ', 15, 26, before=34, arabic=True)
+        self.pic('rule', 64, 14)
+        L('تَأْلِيفُ', 15, 26, before=10, arabic=True)
         by = self.fit.choose('Sch', P['author_ar'], W - 4, (24, 21, 18, 16), 1)[0]
         L(P['author_ar'], by, by * 1.75, bold=True, arabic=True)
         L(P['author'], 14.5, 22, bold=True)
-        L(E.get('state', ''), 11.5, 17, before=60)
+        L(E.get('state', ''), 11.5, 17, before=32)
         for x in E.get('source', []):
             L(x, 9.5, 14)
 
@@ -600,6 +638,7 @@ class Word:
         d.core_properties.title = self.b.cfg['title']['en']
         d.core_properties.author = self.b.cfg['people']['author']
         d.core_properties.comments = ''
+        self.draw()
         self.cover()
         for k, c in enumerate(self.b.chapters):
             self.section(c.header, k == 0)

@@ -22,6 +22,7 @@ class Pdf:
         self.page_of = {}
         self.M = c['design'].get('colour', '#A8258F')
         self.notes = {b.f['id']: b for b in book.blocks() if b.type == 'footnote'}
+        self.drawn = {}
         self.css = self.style()
         self.fit = Fit(book)
 
@@ -110,33 +111,42 @@ class Pdf:
             return f'<p class="ar sy{" long" if n > 330 else ""}{c}" lang="ar"{i}>{self.ar(a)}</p><p class="tr sy{c}">{E}</p>'
         if t == 'chapter':
             asked = 5 * len(self.ask.get(b.id, []))  # room for the numbers of the questions
-            h1 = self.sized('Gen', b.en, 116, (16.5, 15.5, 14.5, 13.5), 3, asked)
+            h1 = self.sized('Gen', b.en, 106, (16.5, 15.5, 14.5, 13.5), 3, asked)
+            star = f'<img class="ru" src="{self.art("rule")}">'
             if b.plain:
-                ar = self.sized('Sch', a, 118, (27, 24, 21, 18))
-                return f'<header class="ch plain"{i}><div class="cha" lang="ar" style="{ar}">{a}</div><h1 style="{h1}">{E}</h1></header>'
-            ar = self.sized('Sch', a, 96, (22, 20, 18, 16.5))  # between the two leaves in the corners
-            leaf = f'src="{O.uri(O.corner(self.M))}"'
+                ar = self.sized('Sch', a, 118, (28, 25, 22, 19))
+                return f'<header class="ch plain"{i}><div class="cha" lang="ar" style="{ar}">{a}</div>{star}<h1 style="{h1}">{E}</h1></header>'
+            ar = self.sized('Sch', a, 104, (24, 22, 20, 18, 16.5))
             return (
-                f'<header class="ch"{i}><img class="cr" src="{O.uri(O.crown(self.M))}"><div class="fx"><div class="fl"></div>'
-                f'<img class="co l" {leaf}><img class="co r" {leaf}>'
-                f'<div class="cha" lang="ar" style="{ar}">{a}</div><h1 style="{h1}">{E}</h1>'
+                f'<header class="ch"{i}><img class="cr" src="{self.art("crest")}"><div class="fx">'
+                f'<div class="cha" lang="ar" style="{ar}">{a}</div>{star}<h1 style="{h1}">{E}</h1>'
                 + (f'<div class="chs">{S}</div>' if b.sub else '')
-                + '</div></header>'
+                + f'</div><img class="dr" src="{self.art("drop")}"></header>'
             )
         if t == 'section':
-            ar = self.sized('Sch', a, 108, (17.5, 16.5, 15.5))
-            h2 = self.sized('Gen', b.en, 108, (13.6, 13, 12.4), 3, 5 * len(self.ask.get(b.id, [])))
+            ar = self.sized('Sch', a, 98, (18, 17, 16))
+            h2 = self.sized('Gen', b.en, 98, (13.6, 13, 12.4), 3, 5 * len(self.ask.get(b.id, [])))
+            bud = f'src="{self.art("side")}"'
             return (
-                f'<div class="sec"{i}><div class="sa" lang="ar" style="{ar}">{a}</div><h2 style="{h2}">{E}</h2></div>'
+                f'<div class="sec"{i}><img class="bu l" {bud}><img class="bu r" {bud}>'
+                f'<div class="sa" lang="ar" style="{ar}">{a}</div><h2 style="{h2}">{E}</h2></div>'
             )
         if t == 'item':
+            asked = 5 * len(self.ask.get(b.id, []))
+            star = f'src="{self.art("mark")}"'
             wide = [self.fit.lines(*x, 10**6)[1] * size for x, size in ((('Sch', a), 16.5), (('Gen', b.en), 12.6))]
-            if sum(wide) + 8 + 5 * len(self.ask.get(b.id, [])) > 126:  # one below the other
-                h3 = self.sized('Gen', b.en, 126, (12.6,), 9, 5 * len(self.ask.get(b.id, [])))
-                return f'<div class="it st"{i}><div class="ia" lang="ar">{a}</div><h3 style="{h3}">{E}</h3></div>'
-            return f'<div class="it"{i}><h3>{E}</h3><span class="ia" lang="ar">{a}</span></div>'
+            if sum(wide) + 28 + asked > 126:  # one below the other
+                h3 = self.sized('Gen', b.en, 120, (12.6,), 9, asked)
+                return (
+                    f'<div class="it st"{i}><div class="ia" lang="ar">{a}</div><div class="un"><img class="mk" {star}></div>'
+                    f'<h3 style="{h3}">{E}</h3></div>'
+                )
+            return (
+                f'<div class="it"{i}><img class="mk" {star}><h3>{E}</h3><div class="ln"></div>'
+                f'<span class="ia" lang="ar">{a}</span><img class="mk" {star}></div>'
+            )
         if t == 'ornament':
-            return f'<div class="end"><img src="{O.uri(O.end(self.M))}"></div>'
+            return f'<div class="end"><img src="{self.art("end")}"></div>'
         if t == 'date':
             return f'<p class="date">{E}</p>'
         return ''
@@ -169,13 +179,23 @@ class Pdf:
         c = self.b.cfg.get('contents', {})
         return f'<section class="c"><div class="sn">{esc(c.get("en", "Contents"))}</div><header class="ch plain" style="margin:4mm 0 5mm"><div class="cha" lang="ar">{c.get("ar", "الْفِهْرِس")}</div><h1>{esc(c.get("en", "Contents"))}</h1></header><div class="toc">{L}</div></section>'
 
+    def art(self, name):
+        """an ornament as the address of a picture. Each is drawn once"""
+        if name not in self.drawn:
+            self.drawn[name] = O.uri(getattr(O, name)(self.M))
+        return self.drawn[name]
+
     def style(self):
         """page.css with the colours, the pictures and the fonts"""
         css = open(os.path.join(HERE, 'page.css'), encoding='utf-8').read()
         for k, v in {
             '@M@': self.M,
             '@K@': O.K,
-            '@BOX@': O.uri(O.box(self.M)),
+            '@BOX@': self.art('box'),
+            '@TILE@': self.art('tile'),
+            '@CUT@': f'{O.BAND * 10:g}',
+            '@PALE@': O.pale(self.M, 0.05),
+            '@SOFT@': O.pale(self.M, 0.5),
             '@FONTS@': 'file://' + os.path.abspath(os.path.join(HERE, '..', 'fonts')),
         }.items():
             css = css.replace(k, v)
@@ -212,7 +232,11 @@ class Pdf:
             side, size, n, w = fit.short('Sch', side, 16, 58), 16, 1, 58
         edge = (72 - w) / 2 if n > 1 else 0
         side = f'<div style="font-size:{size:g}pt;line-height:{(19 if n == 1 else 8):g}mm;padding:{0 if n == 1 else 1:g}mm {edge:.1f}mm">{side}</div>'
-        return f'''<div class="front"><img class="band" src="{O.uri(O.band(self.M))}"><div class="vline"></div><div class="vt" lang="ar">{side}</div><div class="tp">
+        low = y4 + 5 * len(note)  # a star between the title and the author, if there is room
+        star = (
+            f'<img class="ru" style="top:{(low + 135) / 2 - 2.2:.1f}mm" src="{self.art("rule")}">' if low < 122 else ''
+        )
+        return f'''<div class="front"><img class="band" src="{self.art('band')}"><div class="vline"></div><div class="vt" lang="ar">{side}</div><div class="tp"><img class="hp" src="{self.art('headpiece')}">{star}
 <div class="A" lang="ar" style="top:{y1}mm;font-size:{s1}pt;line-height:{1.15 if n1 == 1 else 1.32}{wide(n1, w1)}">{ar_1[0]}</div><div class="A" lang="ar" style="top:{y2:.1f}mm;font-size:{s2}pt;line-height:1.3;color:{self.M}{wide(n2, w2)}">{ar_2[0]}</div>
 <div style="top:{y3:.1f}mm;font-size:{s3}pt;font-weight:bold;line-height:1.25{wide(n3, w3)}">{'<br>'.join(esc(x) for x in title)}</div><div style="top:{y4:.1f}mm;font-size:12pt">{'<br>'.join(self.en(x) for x in note)}</div>
 <div class="A" lang="ar" style="top:135mm;font-size:15pt;font-weight:normal">تَأْلِيفُ</div><div class="A" lang="ar" style="top:144mm;font-size:{by:g}pt;line-height:1.3">{P['author_ar']}</div><div style="top:{y5:.1f}mm;font-size:{en_by:g}pt;font-weight:bold">{esc(P['author'])}</div>
