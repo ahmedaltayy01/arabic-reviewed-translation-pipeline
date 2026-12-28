@@ -17,6 +17,7 @@ from docx.shared import Mm, Pt, RGBColor
 
 from .arabic import strip
 from .book import clean
+from .fit import Fit
 from .pdf import contents
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -39,6 +40,7 @@ class Word:
         self.bm = 0
         self.ncom = 0
         self.lost = []
+        self.fit = Fit(book)
 
     # ---------------------------------------------------------------- runs
     def run(self, p, text, font=EN, size=11.5, bold=False, italic=False, color=None, rtl=False):
@@ -335,7 +337,7 @@ class Word:
         elif t == 'chapter':
             if b.plain:
                 first = self.p(A.CENTER, 45, 0, keep=True, bidi=True)
-                self.ar(first, a, 27, True, self.M)
+                self.ar(first, a, self.fit.choose('Sch', a, 122, (27, 24, 21, 18))[0], True, self.M)
                 q = self.p(A.CENTER, 0, 21, keep=True, style='Heading 1')
                 self.en(q, e, fl, size=16.5, bold=True, color=self.M)
             else:
@@ -343,10 +345,11 @@ class Word:
                 H = ('top', 'left', 'right')
                 q = self.p(A.CENTER, 0, 0, 1.1, False, ind=1.8, keep=True, bidi=True)
                 self.border(q, H)
-                self.ar(q, a, 22, True, self.M)
+                self.ar(q, a, self.fit.choose('Sch', a, 114, (22, 20, 18, 16.5))[0], True, self.M)
                 q = self.p(A.CENTER, 0, 0 if b.sub else 13, ind=1.8, keep=True, style='Heading 1')
                 self.border(q, H)
-                self.en(q, e, [] if b.sub else fl, size=16.5, bold=True, color=self.M)
+                size = self.fit.choose('Gen', e, 116, (16.5, 15.5, 14.5, 13.5), 3)[0]
+                self.en(q, e, [] if b.sub else fl, size=size, bold=True, color=self.M)
                 if b.sub:
                     q = self.p(A.CENTER, 0, 13, ind=1.8, keep=True)
                     self.border(q, H)
@@ -355,10 +358,11 @@ class Word:
             first = self.p(A.CENTER, 14, 0, 1.05, False, ind=1.8, keep=True, bidi=True)
             S = ('top', 'left', 'right', 'bottom')
             self.border(first, S, 'double', 6, self.M, 4)
-            self.ar(first, a, 17.5, True, self.M)
+            self.ar(first, a, self.fit.choose('Sch', a, 114, (17.5, 16.5, 15.5))[0], True, self.M)
             q = self.p(A.CENTER, 0, 12, ind=1.8, keep=True, style='Heading 2')
             self.border(q, S, 'double', 6, self.M, 4)
-            self.en(q, e, fl, size=13.5, bold=True, color=self.M)
+            size = self.fit.choose('Gen', e, 114, (13.5, 13, 12.5), 3)[0]
+            self.en(q, e, fl, size=size, bold=True, color=self.M)
         elif t == 'item':
             first = self.p(A.LEFT, 11, 0, 1, False, keep=True, bidi=True)
             self.ar(first, a, 16.5, True, self.M)
@@ -442,7 +446,7 @@ class Word:
                         r._r.append(x)
                 elif not box and i == 0 and wd == w:
                     p.alignment = A.LEFT if odd else A.RIGHT
-                    self.en(p, title, size=9.5, bold=True, color=self.M)
+                    self.en(p, self.fit.short('Gen', title, 9.5, w - 4), size=9.5, bold=True, color=self.M)
         h.paragraphs[0]._p.getparent().remove(h.paragraphs[0]._p)
         q = h.add_paragraph()
         q.paragraph_format.space_after = Pt(0)
@@ -457,21 +461,25 @@ class Word:
     def cover(self):
         c = self.b.cfg
         T, P, E = c['title'], c['people'], c['edition']
-        big = c['design'].get('title_size', 58)
 
         def L(t, size, line, after=0, before=0, bold=False, color=None, arabic=False):
             q = self.p(A.CENTER, before, after, line, bidi=arabic)
             self.ar(q, t, size, bold, color) if arabic else self.en(q, t, size=size, bold=bold, color=color)
 
-        L(T['ar_1'], big - 2, 92, before=20, bold=True, arabic=True)
-        if T.get('ar_2'):
-            L(T['ar_2'], 29, 50, 18, bold=True, color=self.M, arabic=True)
-        for x in T['en_lines']:
-            L(x, 20, 27, bold=True)
+        # the usual title takes 92 + 68 + 2 x 27 points. A longer one gets smaller type, so that the page is still enough
+        tall = lambda parts: sum(n * s * h for (_, s, n, _), h in zip(parts, (1.62, 1.75, 1.35)))
+        parts = self.fit.cover(c, W - 4, lambda parts: tall(parts) + 14 * len(T.get('note', [])) <= 250)
+        (ar_1, s1, n1, _), (ar_2, s2, _, _), (title, s3, _, _) = parts
+        L(ar_1[0], s1, s1 * 1.62, before=20, bold=True, arabic=True)
+        if ar_2[0]:
+            L(ar_2[0], s2, s2 * 1.75, 18 if n1 == 1 else 18 + s1 / 5, bold=True, color=self.M, arabic=True)
+        for x in title:
+            L(x, s3, s3 * 1.35, bold=True)
         for k, x in enumerate(T.get('note', [])):
             L(x, 12, 18, before=14 if k == 0 else 0)
         L('تَأْلِيفُ', 15, 26, before=34, arabic=True)
-        L(P['author_ar'], 24, 42, bold=True, arabic=True)
+        by = self.fit.choose('Sch', P['author_ar'], W - 4, (24, 21, 18, 16), 1)[0]
+        L(P['author_ar'], by, by * 1.75, bold=True, arabic=True)
         L(P['author'], 14.5, 22, bold=True)
         L(E.get('state', ''), 11.5, 17, before=60)
         for x in E.get('source', []):

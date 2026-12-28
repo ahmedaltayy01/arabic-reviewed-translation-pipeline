@@ -343,6 +343,57 @@ def test_clearer_picture_of_a_translated_page(started, tmp_path):
     assert 'There is no page 9' in engine(started, 'add', 'print', f'9={better}', fails=True)
 
 
+# ---------------------------------------------------------------- long titles
+LONG = (
+    'فَصْلٌ فِي بَيَانِ أَنَّ مَا يَجْرِي عَلَى الْعَبْدِ مِنَ الْبَلَاءِ وَالْمِحَنِ وَالْمَصَائِبِ لَا يُنَافِي كَمَالَ التَّوَكُّلِ وَالرِّضَا بِقَضَاءِ اللَّهِ وَقَدَرِهِ',
+    'Section Showing That What Befalls the Servant of Trials, Tribulations and Calamities Does Not Contradict the '
+    'Perfection of Reliance and Contentment with the Decree of Allah',
+)
+
+
+@pytest.fixture
+def long_titles(started):
+    to = put_text(started)
+    settings = (to / 'book.toml').read_text(encoding='utf-8')
+    for key, value in ('ar_1', f'"{LONG[0]}"'), ('en', f'"{LONG[1]}"'), ('en_lines', f'["{LONG[1]}"]'):
+        settings = re.sub(rf'(?m)^{key} = .*$', lambda _, k=key, v=value: f'{k} = {v}', settings)
+    (to / 'book.toml').write_text(settings, encoding='utf-8')
+    kinds = '\n\n'.join(
+        f'[{k} p1]\nar: {LONG[0]}\nen: {LONG[1]}\n\n[body p1]\nar: كلام\nen: Text.' for k in ('section', 'item')
+    )
+    text = f'#header: {LONG[1]}\n\n[chapter p1]\nar: {LONG[0]}\nen: {LONG[1]}\n\n{kinds}\n'
+    (to / 'text' / '00-long.txt').write_text(text, encoding='utf-8')
+    return to
+
+
+def test_long_titles_stay_inside_the_artwork(long_titles):
+    from core.arabic import Quran, surah_names
+    from core.book import Book
+    from core.fit import Fit
+    from core.pdf import Pdf
+    from core.word import Word
+
+    b = Book(str(long_titles))
+    fit = Fit(b)
+    assert all(('Sch', w) in fit.known for w in LONG[0].split()), 'the words were not measured'
+    size, lines, width = fit.choose('Sch', LONG[0], 96, (27, 24, 21, 18))
+    assert size < 27 and width <= 96
+    head = fit.short('Gen', LONG[1], 9.5, 103)
+    assert head.endswith(' ...') and fit.lines('Gen', head, 103 / 9.5)[0] == 1
+    assert fit.short('Gen', 'Patience', 9.5, 103) == 'Patience'
+
+    Pdf(b, Quran(), surah_names()).build(str(long_titles / 'long.pdf'))
+    Word(b, Quran(), surah_names(), '').build(str(long_titles / 'long.docx'))
+    xml = subprocess.run(
+        ['pdftotext', '-bbox', str(long_titles / 'long.pdf'), '-'], capture_output=True, text=True
+    ).stdout
+    pages = re.split('<page ', xml)[1:]
+    for page in pages:
+        wide, high = map(float, re.match(r'width="([\d.]+)" height="([\d.]+)"', page).groups())
+        words = re.findall(r'xMin="([\d.-]+)" yMin="([\d.-]+)" xMax="([\d.-]+)" yMax="([\d.-]+)">([^<]*)<', page)
+        assert all(20 < float(a) and float(z) < wide - 20 for a, _, z, _, w in words if w.strip()), page[:300]
+
+
 # ---------------------------------------------------------------- Shamela, with a small imitation of it on this computer
 class Library(BaseHTTPRequestHandler):
     """answers like the public service. It is busy the first time, as the real one sometimes is"""
@@ -429,6 +480,36 @@ def test_without_shamela_the_ai_is_told(started):
     said = engine(started, 'check', 'print')
     assert 'Shamela cannot be reached from here' in said
     assert 'shamela_find' in engine(started, 'find', 'فأنى يستجاب لذلك')
+
+
+def test_the_start_asks_for_shamela_only_if_it_is_missing(tmp_path, library):
+    link = 'https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Shamela'
+    said = engine(tmp_path, 'start', EXAMPLE / 'scan' / 'print.pdf')
+    assert 'Shamela is connected' in said and link not in said
+    os.environ['SHAMELA_ADDRESS'] = 'http://127.0.0.1:9'  # the fixture puts the old value back
+    (tmp_path / 'other').mkdir()
+    said = engine(tmp_path / 'other', 'start', EXAMPLE / 'scan' / 'print.pdf')
+    assert 'SHAMELA IS NOT CONNECTED' in said and link in said
+
+
+def test_the_connector_can_do_the_looking_up(started):
+    put_text(started)
+    engine(started, 'check', 'print')
+    said = engine(started, 'lookups', 'print')
+    (first, second) = re.findall(r'(?m)^  ([0-9a-f]{12})  page', said)
+    assert 'إنما الأعمال بالنيات وإنما لكل امرئ' in said
+    page = 'https://shamela.ws/book/2/20'
+    words = Library.pages[(2, 20)][3]
+    assert '1 left' in engine(started, 'found', 'print', second, 'صحيح مسلم', '2/703', page, words)
+    assert 'last one' in engine(started, 'found', 'print', first, 'none')
+    assert 'no quotation' in engine(started, 'found', 'print', 'f' * 12, 'none', fails=True)
+    assert 'It has to be' in engine(
+        started, 'found', 'print', first, 'a', '1/1', 'https://other.example', 'ب', fails=True
+    )
+    said = engine(started, 'check', 'print')
+    assert 'صحيح مسلم (2/703)' in said and 'ومسكنه' in said and 'not found in Shamela' in said
+    assert 'cannot be reached' not in said
+    assert 'Every quotation is looked up' in engine(started, 'lookups', 'print')
 
 
 @pytest.mark.parametrize(

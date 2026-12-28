@@ -15,7 +15,7 @@
 .hdL{position:running(hdL)} .hdR{position:running(hdR)}
 .t{font-size:9.6pt;font-weight:bold;color:@M@;height:5.6mm;line-height:5.6mm}
 .hdL .t{text-align:right}.hdR .t{text-align:left}
-.hdL .t::before{content:"@TITLE@"} .hdR .t::before{content:string(chap)}
+.hdL .t::before{content:"@TITLE@"} .hdR .t::before{content:string(chap)}.t{white-space:nowrap;overflow:hidden}
 .rl{height:.55mm;border-top:.55pt solid @K@;border-bottom:.55pt solid @M@}
 .nb{width:12.5mm;border:.6pt solid @M@;border-radius:1.9mm;background:#fff;padding:.45mm;margin-top:-3.9mm}
 .hdL .nb{margin-left:5mm}.hdR .nb{margin-left:108mm}
@@ -43,15 +43,18 @@ section.c{page:body;break-before:page} section.c.first{break-before:right}
 .mw{font-weight:bold;margin:1mm 0 .5mm;break-after:avoid}.dot{color:@M@;font-size:8pt;vertical-align:1pt}
 .mt{font-weight:bold} .ar.mt{text-align-last:right;font-size:15.8pt;break-inside:avoid} .en.mt{text-align:justify;margin:0 0 3.4mm}
 .ch{text-align:center;break-inside:avoid;break-after:avoid;margin-bottom:5mm}
-.fr{display:block;width:126mm;height:35mm;margin-top:-1mm}
-.cht{margin-top:-21.4mm}
+.cr{display:block;width:126mm;height:9mm;margin-top:-1mm}
+.fx{position:relative;box-sizing:border-box;width:126mm;min-height:25.4mm;border:.9mm solid @K@;border-bottom:0;padding:3.7mm 0 0}
+.fl{position:absolute;top:1.35mm;left:1.65mm;right:1.65mm;border-top:.25mm solid @M@}
+.co{position:absolute;top:2.8mm;width:12mm;height:8mm}.co.l{left:.45mm}.co.r{right:.45mm}
 .cha{font-family:Sch;font-weight:bold;font-size:22pt;line-height:1.35;color:@M@;direction:rtl}
 .plain{margin:22mm 0 9mm}.plain .cha{font-size:27pt}
-h1{font-size:16.5pt;line-height:1.25;color:@M@;margin:.5mm 0 0;hyphens:none}
+h1{font-size:16.5pt;line-height:1.25;color:@M@;margin:.5mm auto 0;hyphens:none}
 .chs{font-size:12.2pt;font-weight:bold;margin-top:1mm}
 .sec{border:4.4mm solid transparent;border-image:url("@BOX@") 10 stretch;text-align:center;margin:5mm 0 4mm;padding:0 2mm;break-inside:avoid;break-after:avoid}
 .sa{font-family:Sch;font-weight:bold;font-size:17.5pt;line-height:1.35;color:@M@;direction:rtl;margin-top:-.4mm}
-h2{font-size:13.6pt;line-height:1.25;color:@M@;margin:0 0 .2mm;hyphens:none}
+h2{font-size:13.6pt;line-height:1.25;color:@M@;margin:0 auto .2mm;hyphens:none}
+.cha,.sa{margin-left:auto;margin-right:auto}.it.st{display:block}.st .ia{white-space:normal;text-align:right;line-height:1.35}.st h3{line-height:1.3}
 .it{display:flex;justify-content:space-between;align-items:baseline;break-after:avoid;break-inside:avoid;margin:4.6mm 0 1.4mm;color:@M@}
 h3{font-size:12.6pt;margin:0;hyphens:none}
 .ia{font-family:Sch;font-weight:bold;font-size:16.5pt;line-height:1.1;direction:rtl;white-space:nowrap}
@@ -60,7 +63,7 @@ h3{font-size:12.6pt;margin:0;hyphens:none}
 .front{page:front;height:212mm;position:relative;break-after:page}
 .band{position:absolute;left:0;top:0;width:26mm;height:212mm}
 .vline{position:absolute;left:29.5mm;top:0;height:212mm;width:1.4mm;border-left:1.6pt solid @K@;border-right:.6pt solid @K@}
-.vt{position:absolute;left:-23mm;top:96.5mm;width:72mm;height:19mm;line-height:19mm;text-align:center;transform:rotate(-90deg);font-family:Sch;font-weight:bold;font-size:29pt;color:@K@;direction:rtl}
+.vt{position:absolute;left:-23mm;top:96.5mm;width:72mm;height:19mm;text-align:center;transform:rotate(-90deg);font-family:Sch;font-weight:bold;color:@K@;direction:rtl}.vt div{box-sizing:border-box;width:72mm}
 .tp{position:absolute;left:36mm;width:106mm;top:0;height:212mm;text-align:center;hyphens:none}
 .tp div{position:absolute;left:0;width:106mm}
 .A{font-family:Sch;direction:rtl;font-weight:bold}

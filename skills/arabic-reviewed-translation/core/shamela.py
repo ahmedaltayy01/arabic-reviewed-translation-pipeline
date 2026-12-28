@@ -16,6 +16,11 @@ from .arabic import HON, norm, plain_words, strip
 
 ADDRESS = os.environ.get('SHAMELA_ADDRESS') or 'https://mcp.shamela.ws'  # another address only for the tests
 PROTOCOL = '2025-06-18'
+# opens the window of Claude in which a connector is added, with the name and the address filled in
+CONNECT = (
+    'https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Shamela'
+    '&connectorUrl=https%3A%2F%2Fmcp.shamela.ws'
+)
 GOOD = 0.97  # share of the words of a quotation that stand on a page, from which on nobody has to look
 
 
@@ -136,6 +141,15 @@ class Shamela:
         return out
 
 
+def reached():
+    """can this workspace talk to Shamela by itself?"""
+    try:
+        Shamela()
+        return True
+    except Away:
+        return False
+
+
 def pages_in(answer):
     """every page in an answer, whatever its shape: the parts that hold a book_id, a page_id and some text"""
     names, out = {}, {}
@@ -247,14 +261,19 @@ def passage(words, text, around=25):
     return share, ('… ' if a else '') + ' '.join(T[a:z]) + (' …' if z < len(T) else '')
 
 
+def phrases_of(quotation):
+    """the words of a quotation to search for: its beginning, and pieces from the middle and the end of a long one"""
+    said = [t[0] for t in tokens(quotation)]
+    middle = len(said) // 2
+    phrases = [said[:12]] if len(said) <= 14 else [said[:10], said[middle - 5 : middle + 5]]
+    return phrases + ([said[-12:-2]] if len(said) > 45 else [])
+
+
 def look_up(shamela, quotation, context='', copy=''):
     """a quotation -> (share, the page, the differences) or None. context: Arabic around it, in which a book may be named. copy: look only in this book"""
     ours = tokens(quotation)
     said = [t[0] for t in ours]
-    middle = len(ours) // 2
-    phrases = [said[:12]] if len(ours) <= 14 else [said[:10], said[middle - 5 : middle + 5]]
-    if len(ours) > 45:
-        phrases.append(said[-12:-2])
+    phrases = phrases_of(quotation)
     near = set(plain_words(context))
     rated = []
     # if nothing comes near, once more with other words from other places

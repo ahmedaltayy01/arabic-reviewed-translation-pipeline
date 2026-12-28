@@ -13,12 +13,13 @@ import time
 import urllib.error
 import urllib.request
 
-from .arabic import plain_words
-from .shamela import Away, NoAnswer, Shamela, look_up
+from .arabic import plain_words, strip
+from .shamela import Away, NoAnswer, Shamela, compare, look_up, phrases_of, tokens
 
 HEAD = ['key', 'found', 'work', 'author', 'place', 'link', 'differs', 'by']
 SAFE = 'https://raw.githubusercontent.com/'  # a book can come from somebody else, so its links are not followed blindly
 N = 4  # words that have to agree in a row (OpenITI)
+NOT_REACHED = 'Shamela cannot be reached from here'
 PATIENCE = 100  # seconds that one command may spend on this. The rest is looked up by the next one
 
 
@@ -88,7 +89,7 @@ def ask_shamela(book, new, R):
     try:
         server = Shamela()
     except Away as e:
-        return f'Shamela cannot be reached from here ({e})', False
+        return f'{NOT_REACHED} ({e})', False
 
     def one(k):
         text, around, copy = new[k]
@@ -117,6 +118,34 @@ def ask_shamela(book, new, R):
     if silent:
         return f'{len(silent)} got no answer ({silent[0]}). Run this command again', True
     return '', True
+
+
+# ---------------------------------------------------------------- by the AI, with the Shamela connector of the chat
+def still_open(book):
+    """[(key, passage, words to search for)] of the quotations that Shamela has not answered yet"""
+    R, out = remembered(book), {}
+    for b, k, text, _, _ in wanted(book):
+        if k not in R or R[k]['by'] != 'Shamela':
+            out.setdefault(k, (k, b, [' '.join(shamela_words(p)) for p in phrases_of(text)]))
+    return list(out.values())
+
+
+def shamela_words(phrase):
+    return re.sub('[^\u0621-\u064a ]', ' ', strip(' '.join(phrase))).split()
+
+
+def note(book, key, work, place, link, words):
+    """what the AI found with the connector: the page, and the words as they stand there -> the record"""
+    text = next((t for _, k, t, _, _ in wanted(book) if k == key), None)
+    if text is None:
+        raise KeyError(key)
+    share, different = compare(tokens(text), words)
+    differs = '; '.join(f'«{a}» / «{z}»' for a, z in different[:8]) if share >= 0.5 else ''
+    row = {'key': key, 'found': round(share, 3), 'work': work, 'place': place, 'link': link, 'differs': differs}
+    R = remembered(book)
+    R[key] = {h: '' for h in HEAD} | row | {'by': 'Shamela'}
+    remember(book, R)
+    return R[key]
 
 
 # ---------------------------------------------------------------- OpenITI, where Shamela cannot be reached

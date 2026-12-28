@@ -500,8 +500,14 @@ def quotations(audit):
         elif r['differs'] and r['found'] < 1:
             p.add(b, f'the words differ (here / there) from {place}: {r["differs"]}', 'dif' + r['differs'])
     left = sum(r is None for _, r, _ in rows)
-    if left and trouble:
-        p.add(None, f'Not every quotation was looked up. {trouble}', f'left{left}')
+    if tr.NOT_REACHED in trouble:  # always the same words, so that it is noted once for the whole book
+        p.add(
+            None,
+            f'{tr.NOT_REACHED}, so the quotations are not checked in it. If this chat has the tool shamela_find, run '
+            '"lookups" and look them up with it. If it has not, note here that the person was asked to connect it',
+        )
+    elif left and trouble:
+        p.add(None, f'Not every quotation was looked up. {trouble}')
     p.result = (
         f'{sum(x >= GOOD for x in F)} of {len(F)} found word for word, {sum(0.5 <= x < GOOD for x in F)} with '
         f'differences, {sum(x < 0.5 for x in F)} not found'

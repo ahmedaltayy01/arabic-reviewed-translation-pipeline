@@ -41,6 +41,8 @@ HELP = """
   check NAME                  the machine checks, in plain words
   fine NAME KEY [KEYS] "why"  a finding that was looked at and is right
   find "WORDS" [--in BOOK] [--by AUTHOR] [--only]   looks Arabic words up in the books of Shamela
+  lookups NAME                the quotations that are still to be looked up, if you have to do it with the connector
+  found NAME KEY "WORK" 7/273 LINK "THE WORDS THERE"   what you found with the connector
   quotes NAME                 a list of all quotations with links to Shamela, if the person wants one
   review NAME                 the working PDF and the Excel sheet that goes with it
   answer FILE.xlsx [FILES]    the sheet came back: the text is changed. With --unfinished, empty cells stay open
@@ -82,6 +84,29 @@ def start(args):
         status([name(b)])
     else:
         pages([name(b)])
+        say_shamela()
+
+
+def say_shamela():
+    """at the start of a book: is the library there, and if not, how the person connects it with one click"""
+    from core.shamela import CONNECT, reached
+
+    if reached():
+        return print(
+            '\nShamela is connected. The quotations are looked up by "check", and you have nothing to do for it.'
+        )
+    print(
+        '\nSHAMELA IS NOT CONNECTED YET. Settle this now, before you translate:\n'
+        '  1. Look whether this chat has the tool shamela_find. Search for "shamela" if tools have to be loaded first. If '
+        'it is there, everything is well: go on, and use it when "check" tells you to.\n'
+        '  2. If it is not there, send the person this message, in their language, and wait for the answer:\n\n'
+        f'     Your pages are ready. One click first, and only this once: [Connect Shamela]({CONNECT}). Confirm the window '
+        'that opens, come back and write "go on". Every hadith and quotation is then checked against the book it comes '
+        'from. It is free and needs no account. If you would rather do without it, just write "go on".\n\n'
+        '     In ChatGPT the link does not work. There it is: Plugins, search for المكتبة الشاملة, Install.\n'
+        '  3. After "go on", look for shamela_find again. If it is still missing, say in one sentence that it may have to '
+        'be switched on under + in this chat, translate without it, and do not ask again before the files are handed over.'
+    )
 
 
 def add(args):
@@ -362,6 +387,13 @@ def review(args):
             f'Say also: {there} of {len(F)} quotations of the book were found in Shamela. The Excel links to the page where it '
             'helps to decide, and there is a list of all of them if it is wanted.'
         )
+    elif F:
+        from core.shamela import CONNECT
+
+        print(
+            f'Say also: the quotations are not checked in Shamela yet. [Connect Shamela]({CONNECT}) with one click, then write '
+            '"check the quotations". (Leave this out if the person has said that they do not want it.)'
+        )
     if hard:
         print(f'Say also: at {count(hard, "place")} the scan is hard to read. The Excel shows a picture of each line.')
     poor = [str(p) for p, q in project.quality(b).items() if q['quality'] == 'poor' and p < following]
@@ -623,9 +655,58 @@ def find(args):
 
 BY_HAND = (
     'If this chat has the Shamela connector (tools with names like shamela_find and shamela_open), use it with the same '
-    'words. If it has not, look the words up with a web search, and tell the person at the end that the connector can be '
-    'added with the address https://mcp.shamela.ws.'
+    'words. If it has not, look the words up with a web search.'
 )
+
+
+def lookups(args):
+    """for the AI: what to look up with the connector, where the engine itself cannot reach Shamela"""
+    from core import trace
+
+    b = open_book(args[0])
+    L = trace.still_open(b)
+    if not L:
+        return print('Every quotation is looked up.')
+    print(
+        f'{count(len(L), "quotation")} to look up with shamela_find, one call for each, with these words as keywords:\n'
+    )
+    for k, x, words in L[:40]:
+        print(f'  {k}  page {x.page}, {os.path.basename(x.file)} line {x.n}: ' + ' // '.join(words))
+    if len(L) > 40:
+        print(f'  ... and {len(L) - 40} more. They are shown when these are done.')
+    print(
+        '\nTake the page of the work that the author names, or else the best known one, and note it with the words as they '
+        'stand there. The engine compares them with our text:\n  '
+        + command(
+            f'found {name(b)} KEY "مجموع الفتاوى" 7/273 https://shamela.ws/book/7289/3308 "the Arabic words on that page"'
+        )
+        + '\nIf Shamela does not have it: '
+        + command(f'found {name(b)} KEY none')
+        + f'\nThen: {command("check " + name(b))}'
+    )
+
+
+def found(args):
+    from core import trace
+
+    b = open_book(args[0])
+    if len(args) == 3 and args[2] == 'none':
+        args = [*args[:2], '', '', '', '']
+    if len(args) != 6 or args[4] and not args[4].startswith('https://shamela.ws/book/'):
+        sys.exit(
+            'It has to be: '
+            + command(f'found {name(b)} KEY "WORK" 7/273 https://shamela.ws/book/... "THE WORDS THERE"')
+        )
+    try:
+        r = trace.note(b, *args[1:])
+    except KeyError:
+        sys.exit(f'There is no quotation {args[1]}. The keys are shown by {command("lookups " + name(b))}')
+    left = len(trace.still_open(b))
+    print(
+        f'Noted: {r["found"]:.0%} of the words are the same.'
+        + (f' Different (here / there): {r["differs"]}.' if r['differs'] else '')
+        + (f' {left} left.' if left else ' That was the last one.')
+    )
 
 
 def quotes(args):
@@ -640,7 +721,7 @@ def quotes(args):
     print(f'Give the person this file: {rel(file)}. Each quotation has a link to its page in Shamela.')
 
 
-COMMANDS = (start, add, pages, check, fine, find, quotes, review, answer, done, build, status)
+COMMANDS = (start, add, pages, check, fine, find, lookups, found, quotes, review, answer, done, build, status)
 COMMANDS = {f.__name__: f for f in COMMANDS}
 
 

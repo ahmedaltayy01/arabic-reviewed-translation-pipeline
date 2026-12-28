@@ -35,11 +35,14 @@ def row(M, y=5.6, W=126):
     return b
 
 
-def frame(M, H=35):
-    W = 126
-    b = at(6.2, 4.2, 0.52, 0, leaf(M)) + at(W - 6.2, 4.2, 0.52, 0, leaf(M)) + row(M)
-    b += f'<path d="M.5,{H - 0.6} V9.4 H{W - 0.5} V{H - 0.6}" fill="none" stroke="{K}" stroke-width=".9"/><path d="M2.6,11.2 H{W - 2.6}" stroke="{M}" stroke-width=".25"/>'
-    return svg(W, H, b + at(7.4, 16.6, 0.5, 180, leaf(M)) + at(W - 7.4, 16.6, 0.5, 180, leaf(M)))
+def crown(M):
+    """the row of leaves above the frame of a chapter heading"""
+    return svg(126, 9, at(6.2, 4.2, 0.52, 0, leaf(M)) + at(119.8, 4.2, 0.52, 0, leaf(M)) + row(M))
+
+
+def corner(M):
+    """the leaf in both upper corners of the frame"""
+    return svg(12, 8, at(6, 4, 0.5, 180, leaf(M)))
 
 
 def box(M):

@@ -11,7 +11,7 @@ You do all of the work. The person only attaches the book, fills in the Excel an
 
 ## How to behave
 
-- Begin at once. No plan, no explanation of the tool, and no questions before the translation is made. One sentence is enough: "I am translating the book now. You will get a PDF and an Excel with the words to decide."
+- Begin at once. No plan, no explanation of the tool, and no questions before the translation is made, except the one click for Shamela if `start` says that it is missing. One sentence is enough: "I am translating the book now. You will get a PDF and an Excel with the words to decide."
 - All choices of words go into the Excel. Do not ask them in the chat. The glossary is shown there too, so keep it complete and clean.
 - Never show commands, folder names, check results or keys, and never ask the person to install or run anything.
 - Write to the person in their own language. The translation is in English.
@@ -22,7 +22,7 @@ You do all of the work. The person only attaches the book, fills in the Excel an
 
 The engine is `engine.py` in the folder of this file. Run it from your working folder, because the folder of a skill can be write protected: `python3 "<folder of this file>/engine.py" start "THE BOOK.pdf"`. It makes a folder `books` in your working folder. If a command is cut off by a time limit, run it again. It goes on where it stopped. Each command prints what comes next.
 
-1. `start "FILE"`, with all pictures in one line if the book comes as pictures. It prepares the first 12 pages.
+1. `start "FILE"`, with all pictures in one line if the book comes as pictures. It prepares the first 12 pages and says whether Shamela is connected. If it is not, settle this first, as described below under "Checking against other books".
 2. Read `how-to-translate.md` and `example/text/01-two-hadiths.txt` in the folder of this file. Do this before you translate.
 3. Open the picture of every prepared page, type out the Arabic, read the chapter as a whole, translate it, compare the English with the Arabic once more, and write the text files. This is the real work. Do every page.
 4. `check NAME`. It also looks the quotations up in Shamela, which takes about two seconds for each. Repair what it finds until nothing is left.
@@ -38,7 +38,15 @@ Hand over files in the way this chat does it (in Claude, copy them to the output
 
 The engine reaches the library of Shamela by itself wherever the network of this workspace allows it. `check` looks up every hadith and saying, `find "ARABIC WORDS"` looks up anything else, and the Excel gets a link to the source beside the question. Look things up before you ask a person: many doubts can be settled in this way.
 
-If the engine cannot reach Shamela, it says so. Then use the connector, if this chat has one: tools with names like `shamela_find` and `shamela_open`. Look up the quotations that `check` lists, and note each result with `fine NAME KEY "TITLE (volume/page), LINK"`. If there is no connector either, use web search for what matters most, go on with the translation, and tell the person once, at the end, that quotations were not checked and that the Shamela connector can be added in the settings with the address `https://mcp.shamela.ws`. It is free and needs no account.
+If the engine cannot reach Shamela, `start` says so. Settle it before you translate:
+
+1. Look whether this chat has the connector: tools with names like `shamela_find` and `shamela_open`. If tools have to be loaded first, search for "shamela". If they are there, say nothing about it and use them.
+2. If they are not there, give the person the message that `start` prints, with its [Connect Shamela](https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Shamela&connectorUrl=https%3A%2F%2Fmcp.shamela.ws) link, and wait. You cannot connect it yourself: only the person can confirm it. In ChatGPT it is the plugin المكتبة الشاملة.
+3. After "go on", look for the tools again. If they are still missing, translate without them. Ask once for a book and no more.
+
+With the connector, `check` works like this: `lookups NAME` lists the quotations with the words to search for, you look each one up, and `found NAME KEY "WORK" 7/273 LINK "THE WORDS ON THAT PAGE"` notes it. Copy the words from the page as they are, not from our text, because the engine compares the two. Then run `check NAME` again. If the person connects Shamela later and writes "check the quotations", do the same, repair the text, and run `review NAME` again.
+
+Without either, use web search for what matters most. `review` tells you what to say about it at the end.
 
 If the chat has the Quran connector (tools like `fetch_tafsir` and `fetch_translation`), it helps when the meaning of a verse is in doubt. The wording of the verses is checked by the engine already.
 
@@ -57,6 +65,7 @@ If nearly every page is poor, or whole lines cannot be read, say so after the fi
 - **Only a short text is to be translated,** a paragraph or a page, and no book is wanted. Translate it in the chat by the rules in `how-to-translate.md`, look its quotations up with `find`, and ask only what changes the meaning. No files.
 - **The Excel arrives in a new chat.** It holds the whole book, so nothing else is needed: run `answer FILE.xlsx`. Several people may have filled in copies of their own. Give all of them in one line. Where the answers differ, the question stays open.
 - **The person says that the Excel is not finished yet** and wants the answers so far used: add `--unfinished`. Empty cells then stay open. Otherwise an empty cell means that the suggestion is right.
+- **Only the files are to be made again,** for example after an update of this skill: `answer FILE.xlsx --unfinished` with the last Excel. It keeps every answer and makes both files anew.
 - **More pages are to be translated in a new chat.** Ask for the Excel and the Arabic file, and run `start FILE.xlsx BOOK.pdf`.
 - **The person answers in the chat instead of the Excel.** Use `answer NAME 3=2 7="own words"`, with `rest` at the end if all others are fine.
 - **The person wants something changed** ("say idolatry and not shirk"). Change it in the text files and in `glossary.csv`, run `check`, then `review NAME` if choices are open or `build NAME` if not.

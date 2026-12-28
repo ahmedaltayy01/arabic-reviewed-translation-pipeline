@@ -7,6 +7,7 @@ import re
 from . import ornament as O
 from .arabic import norm, strip
 from .book import clean
+from .fit import MM, Fit
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 esc = lambda t: html.escape(t, quote=False)
@@ -21,6 +22,14 @@ class Pdf:
         self.page_of = {}
         self.M = c['design'].get('colour', '#A8258F')
         self.notes = {b.f['id']: b for b in book.blocks() if b.type == 'footnote'}
+        self.css = self.style()
+        self.fit = Fit(book)
+
+    def sized(self, font, title, room, sizes, most=2, more=0):
+        """the style for a title: a size at which it fits, and a width at which its lines are about equally long.
+        more: mm that stand in the title besides its words"""
+        size, n, width = self.fit.choose(font, title, room - more, sizes, most)
+        return f'font-size:{size:g}pt' + (f';width:{width + more:.1f}mm' if n > 1 else '')
 
     # ---- text
     def en(self, t):
@@ -100,21 +109,31 @@ class Pdf:
             c = ' ct' if n < 75 else ''
             return f'<p class="ar sy{" long" if n > 330 else ""}{c}" lang="ar"{i}>{self.ar(a)}</p><p class="tr sy{c}">{E}</p>'
         if t == 'chapter':
+            asked = 5 * len(self.ask.get(b.id, []))  # room for the numbers of the questions
+            h1 = self.sized('Gen', b.en, 116, (16.5, 15.5, 14.5, 13.5), 3, asked)
             if b.plain:
-                return f'<header class="ch plain"{i}><div class="cha" lang="ar">{a}</div><h1>{E}</h1></header>'
-            H = 42 if b.sub else 35
-            two = len(b.sub) > 58
-            H += 5 if two else 0
+                ar = self.sized('Sch', a, 118, (27, 24, 21, 18))
+                return f'<header class="ch plain"{i}><div class="cha" lang="ar" style="{ar}">{a}</div><h1 style="{h1}">{E}</h1></header>'
+            ar = self.sized('Sch', a, 96, (22, 20, 18, 16.5))  # between the two leaves in the corners
+            leaf = f'src="{O.uri(O.corner(self.M))}"'
             return (
-                f'<header class="ch"{i}><img class="fr" src="{O.uri(O.frame(self.M, H))}" style="height:{H}mm"><div class="cht" style="margin-top:-{H - 13.5}mm"><div class="cha" lang="ar">{a}</div><h1>{E}</h1>'
+                f'<header class="ch"{i}><img class="cr" src="{O.uri(O.crown(self.M))}"><div class="fx"><div class="fl"></div>'
+                f'<img class="co l" {leaf}><img class="co r" {leaf}>'
+                f'<div class="cha" lang="ar" style="{ar}">{a}</div><h1 style="{h1}">{E}</h1>'
                 + (f'<div class="chs">{S}</div>' if b.sub else '')
                 + '</div></header>'
             )
         if t == 'section':
-            return f'<div class="sec"{i}><div class="sa" lang="ar">{a}</div><h2>{E}</h2></div>'
+            ar = self.sized('Sch', a, 108, (17.5, 16.5, 15.5))
+            h2 = self.sized('Gen', b.en, 108, (13.6, 13, 12.4), 3, 5 * len(self.ask.get(b.id, [])))
+            return (
+                f'<div class="sec"{i}><div class="sa" lang="ar" style="{ar}">{a}</div><h2 style="{h2}">{E}</h2></div>'
+            )
         if t == 'item':
-            if len(e) + len(strip(a)) > 72:
-                return f'<div class="it" style="display:block"{i}><div class="ia" style="text-align:right;white-space:normal">{a}</div><h3>{E}</h3></div>'
+            wide = [self.fit.lines(*x, 10**6)[1] * size for x, size in ((('Sch', a), 16.5), (('Gen', b.en), 12.6))]
+            if sum(wide) + 8 + 5 * len(self.ask.get(b.id, [])) > 126:  # one below the other
+                h3 = self.sized('Gen', b.en, 126, (12.6,), 9, 5 * len(self.ask.get(b.id, [])))
+                return f'<div class="it st"{i}><div class="ia" lang="ar">{a}</div><h3 style="{h3}">{E}</h3></div>'
             return f'<div class="it"{i}><h3>{E}</h3><span class="ia" lang="ar">{a}</span></div>'
         if t == 'ornament':
             return f'<div class="end"><img src="{O.uri(O.end(self.M))}"></div>'
@@ -129,39 +148,88 @@ class Pdf:
         return f'{h[0][0][0]}:{h[0][0][1]}' + (f'-{h[-1][0][1]}' if len(h) > 1 else '')
 
     # ---- pages
+    def entry(self, level, title):
+        """a line of the contents list. If its last line is full, the last words go on to the next one with the dots"""
+        size, room = (11.4, 126) if level == 0 else (10.1 * 0.94, 126 - 5 * level)  # the bold type is a little wider
+        W, at = title.split(), 0
+        gap = 0.25 * MM * size
+        for w in W:
+            wide = self.fit.lines('Gen', w, 10**6)[1] * size
+            at = wide if at + gap + wide > room else at + gap + wide
+        if at > room - 13 and len(W) > 3:
+            title = ' '.join(W[:-2]) + '\ue003' + ' '.join(W[-2:])
+        return self.en(title).replace('\ue003', '<br>')
+
     def contents(self):
         rows = contents(self.b)
         if not rows:
             return ''
-        L = ''.join(f'<a class="l{l}" href="#b{i}">{self.en(e)}</a>' for l, e, i in rows)
+        self.fit.learn([('Gen', e) for _, e, _ in rows])
+        L = ''.join(f'<a class="l{l}" href="#b{i}">{self.entry(l, e)}</a>' for l, e, i in rows)
         c = self.b.cfg.get('contents', {})
         return f'<section class="c"><div class="sn">{esc(c.get("en", "Contents"))}</div><header class="ch plain" style="margin:4mm 0 5mm"><div class="cha" lang="ar">{c.get("ar", "الْفِهْرِس")}</div><h1>{esc(c.get("en", "Contents"))}</h1></header><div class="toc">{L}</div></section>'
 
-    def html(self):
-        c = self.b.cfg
-        T = c['title']
+    def style(self):
+        """page.css with the colours, the pictures and the fonts"""
         css = open(os.path.join(HERE, 'page.css'), encoding='utf-8').read()
         for k, v in {
             '@M@': self.M,
             '@K@': O.K,
-            '@TITLE@': T['en'].replace('"', '\\"'),
             '@BOX@': O.uri(O.box(self.M)),
             '@FONTS@': 'file://' + os.path.abspath(os.path.join(HERE, '..', 'fonts')),
         }.items():
             css = css.replace(k, v)
+        return css
+
+    def title_page(self):
+        """everything has its usual place as long as it fits. A long title gets smaller type, and what follows moves down"""
+        c, fit, room = self.b.cfg, self.fit, 106
+        T, P = c['title'], c['people']
+        note = T.get('note', [])
+
+        def tops(parts):  # where both Arabic titles, the English one and the note begin
+            (_, s1, n1, _), (_, s2, n2, _), (_, s3, n3, _) = parts
+            y1 = 24
+            y2 = max(54 if n2 else 0, y1 + n1 * s1 * (1.15 if n1 == 1 else 1.32) * MM + (5 if n2 else 0))
+            y3 = max(77, y2 + n2 * s2 * 1.3 * MM + 6)
+            return y1, y2, y3, max(103, y3 + n3 * s3 * 1.25 * MM + 5)
+
+        parts = fit.cover(c, room, lambda parts: tops(parts)[3] + 5 * len(note) <= 131)  # the author stands below that
+        (ar_1, s1, n1, w1), (ar_2, s2, n2, w2), (title, s3, n3, w3) = parts
+        y1, y2, y3, y4 = tops(parts)
+        wide = lambda n, w: f';padding:0 {max(0, room - w) / 2:.1f}mm;box-sizing:border-box' if n > 1 and w else ''
+        by, rows, _ = fit.choose('Sch', P['author_ar'], room, (24, 21, 18, 16), 1)
+        y5 = max(159, 144 + rows * by * 1.3 * MM + 2)
+        en_by = fit.choose('Gen', P['author'], room, (14.5, 13, 12), 1)[0]
+        state = 'Working copy. The coloured words and their numbers belong to the Excel sheet'
+        state = state if self.ask else c['edition'].get('state', '')
+        # the name on the side ornament: one line, or two smaller ones, or its beginning
+        side = T['ar_1']
+        size, n, w = fit.choose('Sch', side, 58, (29, 26, 23, 20, 18, 16), 1)
+        if n > 1:
+            size, n, w = fit.choose('Sch', side, 56, (14.5, 13, 12))
+        if n > 2:
+            side, size, n, w = fit.short('Sch', side, 16, 58), 16, 1, 58
+        edge = (72 - w) / 2 if n > 1 else 0
+        side = f'<div style="font-size:{size:g}pt;line-height:{(19 if n == 1 else 8):g}mm;padding:{0 if n == 1 else 1:g}mm {edge:.1f}mm">{side}</div>'
+        return f'''<div class="front"><img class="band" src="{O.uri(O.band(self.M))}"><div class="vline"></div><div class="vt" lang="ar">{side}</div><div class="tp">
+<div class="A" lang="ar" style="top:{y1}mm;font-size:{s1}pt;line-height:{1.15 if n1 == 1 else 1.32}{wide(n1, w1)}">{ar_1[0]}</div><div class="A" lang="ar" style="top:{y2:.1f}mm;font-size:{s2}pt;line-height:1.3;color:{self.M}{wide(n2, w2)}">{ar_2[0]}</div>
+<div style="top:{y3:.1f}mm;font-size:{s3}pt;font-weight:bold;line-height:1.25{wide(n3, w3)}">{'<br>'.join(esc(x) for x in title)}</div><div style="top:{y4:.1f}mm;font-size:12pt">{'<br>'.join(self.en(x) for x in note)}</div>
+<div class="A" lang="ar" style="top:135mm;font-size:15pt;font-weight:normal">تَأْلِيفُ</div><div class="A" lang="ar" style="top:144mm;font-size:{by:g}pt;line-height:1.3">{P['author_ar']}</div><div style="top:{y5:.1f}mm;font-size:{en_by:g}pt;font-weight:bold">{esc(P['author'])}</div>
+<div style="top:196mm;font-size:11.5pt">{esc(state)}</div></div></div>
+<div class="front"><div class="bas" lang="ar">بِسۡمِ ٱللَّهِ ٱلرَّحۡمَٰنِ ٱلرَّحِيمِ</div><div class="imp">{'<br>'.join(esc(x) for x in c['edition'].get('source', []))}</div></div>'''
+
+    def html(self):
+        c = self.b.cfg
+        T, P = c['title'], c['people']
+        head = lambda t: self.fit.short('Gen', t, 9.6, 103)  # beside the page number
+        css = self.css.replace('@TITLE@', head(T['en']).replace('\\', '').replace('"', '\\"'))
         hd = lambda s: (
             f'<div class="hd{s}"><div class="t"></div><div class="rl"></div><div class="nb"><div class="ni"></div></div></div>'
         )
-        P = c['people']
-        big = c['design'].get('title_size', 58)
-        front = f'''<div class="front"><img class="band" src="{O.uri(O.band(self.M))}"><div class="vline"></div><div class="vt" lang="ar">{T['ar_1']}</div><div class="tp">
-<div class="A" lang="ar" style="top:24mm;font-size:{big}pt;line-height:1.15">{T['ar_1']}</div><div class="A" lang="ar" style="top:54mm;font-size:29pt;line-height:1.3;color:{self.M}">{T.get('ar_2', '')}</div>
-<div style="top:77mm;font-size:21pt;font-weight:bold;line-height:1.25">{'<br>'.join(esc(x) for x in T['en_lines'])}</div><div style="top:103mm;font-size:12pt">{'<br>'.join(self.en(x) for x in T.get('note', []))}</div>
-<div class="A" lang="ar" style="top:135mm;font-size:15pt;font-weight:normal">تَأْلِيفُ</div><div class="A" lang="ar" style="top:144mm;font-size:24pt;line-height:1.3">{P['author_ar']}</div><div style="top:159mm;font-size:14.5pt;font-weight:bold">{esc(P['author'])}</div>
-<div style="top:196mm;font-size:11.5pt">{esc('Working copy. The coloured words and their numbers belong to the Excel sheet' if self.ask else c['edition'].get('state', ''))}</div></div></div>
-<div class="front"><div class="bas" lang="ar">بِسۡمِ ٱللَّهِ ٱلرَّحۡمَٰنِ ٱلرَّحِيمِ</div><div class="imp">{'<br>'.join(esc(x) for x in c['edition'].get('source', []))}</div></div>'''
+        front = self.title_page()
         body = ''.join(
-            f'<section class="c{"" if k else " first"}">{"" if k else hd("L") + hd("R")}<div class="sn">{esc(x.header)}</div>'
+            f'<section class="c{"" if k else " first"}">{"" if k else hd("L") + hd("R")}<div class="sn">{esc(head(x.header))}</div>'
             + '\n'.join(self.block(b) for b in x.blocks)
             + '</section>\n'
             for k, x in enumerate(self.b.chapters)

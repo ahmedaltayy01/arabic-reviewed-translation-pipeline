@@ -8,7 +8,7 @@ A skill for Claude that translates an Arabic book, even a scan, into English. It
 
 1. Download [`arabic-reviewed-translation.zip`](arabic-reviewed-translation.zip).
 2. In Claude on the web or in the desktop app, open **Plugins**, then **Add**, then **Upload plugin**, and choose the zip. If you have an older version, remove it first.
-3. Open the plugin there and connect **shamela** under its connectors. It is free and needs no account. **quran** is optional.
+3. [Connect Shamela](https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Shamela&connectorUrl=https%3A%2F%2Fmcp.shamela.ws) with one click and confirm the window that opens. It is free and needs no account. If you forget it, Claude gives you the same link when you attach your first book. The plugin also brings **quran**, which is optional.
 
 Code execution and file creation has to be switched on in the settings under Capabilities.
 
@@ -26,7 +26,9 @@ Every hadith and every saying that stands in a passage of its own is looked up i
 
 In a test with a book of 88 pages, all 115 quotations were found, 106 of them word for word. If Shamela has the very book that you are translating, hard pages of a poor scan are compared with that copy as well. It is a witness and no more: the printed page decides what the translation says.
 
-The engine asks Shamela directly if the network settings of Claude allow it (Settings, Capabilities, allowed websites: `mcp.shamela.ws`). Otherwise Claude uses the connector. Without either, the translation still works, and you are told that the quotations were not checked.
+At the start of a book the skill looks whether Shamela can be reached. If not, it gives you a link that connects it with one click. Claude lets nobody but you confirm a connection, so this click cannot be done for you, but it is needed only once. If you go on without it, the translation still works, and you are told at the end that the quotations were not checked.
+
+On a paid plan the engine can also ask Shamela directly, which is quicker. For this, add `mcp.shamela.ws` to the allowed websites (Settings, Capabilities).
 
 ## Poor scans
 
