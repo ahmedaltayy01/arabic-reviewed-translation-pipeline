@@ -1,13 +1,14 @@
 # Arabic Reviewed Translation Pipeline
 
-A skill for Claude that translates an Arabic book, even a scan, into English. The words that matter are decided by people, in an Excel sheet. There is a one page guide to print or send on: [GUIDE.pdf](GUIDE.pdf).
+A skill for Claude that translates an Arabic book, even a scan, into English. Its quotations are looked up in Shamela, and the words that matter are decided by people, in an Excel sheet. There is a one page guide to print or send on: [GUIDE.pdf](GUIDE.pdf).
 
 ![The Excel with the choices of words](excel.png)
 
 ## Add it to Claude, once
 
 1. Download [`arabic-reviewed-translation.zip`](arabic-reviewed-translation.zip).
-2. In Claude on the web or in the desktop app, open **Plugins**, then **Add**, then **Upload plugin**, and choose the zip.
+2. In Claude on the web or in the desktop app, open **Plugins**, then **Add**, then **Upload plugin**, and choose the zip. If you have an older version, remove it first.
+3. Open the plugin there and connect **shamela** under its connectors. It is free and needs no account. **quran** is optional.
 
 Code execution and file creation has to be switched on in the settings under Capabilities.
 
@@ -19,6 +20,14 @@ In Claude Code: `/plugin install arabic-reviewed-translation --marketplace ahmed
 2. **Fill in the Excel.** You get a working PDF and an Excel with two parts. *Review decisions* has the doubtful words, with the same numbers as in the PDF and suggestions to pick from. *Glossary* has the words that are translated in the same way in the whole book. Leave a yellow cell empty if the English is right. You can share the Excel and fill it in together.
 3. **Upload the Excel.** The text is changed, and you get the final PDF and Word file. This works in any chat that has the skill, because the Excel holds the whole book.
 
+## Checked in Shamela
+
+Every hadith and every saying that stands in a passage of its own is looked up in the [library of Shamela](https://shamela.ws/mcp-guide/) while the book is translated. Where the wording of your book differs from the source, the scan is looked at again. If your book really has it so and the meaning changes, you are asked, and the Excel has a link to the page in Shamela. You can also ask for a list of all quotations with their volume and page.
+
+In a test with a book of 88 pages, all 115 quotations were found, 106 of them word for word. If Shamela has the very book that you are translating, hard pages of a poor scan are compared with that copy as well. It is a witness and no more: the printed page decides what the translation says.
+
+The engine asks Shamela directly if the network settings of Claude allow it (Settings, Capabilities, allowed websites: `mcp.shamela.ws`). Otherwise Claude uses the connector. Without either, the translation still works, and you are told that the quotations were not checked.
+
 ## Poor scans
 
 Every page is rated before it is read. Poor pages are straightened and enlarged, and the machine reading that is used as a cross check tries several ways of cleaning them. A word that cannot be read for certain is never filled in quietly. It goes to the top of the Excel in red, with a picture of the printed line, and you decide. If a page is too poor, attach a clearer picture of it and say which page it is.
@@ -28,6 +37,10 @@ A sharp photo or a scan at 300 dpi is best. In a test with printed pages that we
 ## ChatGPT
 
 Attach the same zip to the chat together with the book, and write "Follow SKILL.md in the zip and translate this book." It was built and tested in the workspace of Claude and has not been tried in ChatGPT. Send a scan as pictures there, because most accounts can only read the text of a PDF.
+
+## What leaves the chat
+
+For a check in Shamela, the Arabic words to look for (and, if needed, the name of a book or author) are sent to `mcp.shamela.ws`, and nothing else. If you connect **quran**, Claude sends its questions on verses to `mcp.quran.ai`. Where Shamela cannot be reached, a few classical works are downloaded from GitHub and searched on the spot. The skill has no server of its own and stores nothing outside of your chat and your files.
 
 ## Before you rely on a translation
 
@@ -39,4 +52,4 @@ The code and the instructions are under the [MIT licence](LICENSE). You can use 
 
 ## If you change the code
 
-`SKILL.md` and `how-to-translate.md` tell the AI what to do. `engine.py` has the commands, and `core` has one file for each job: `scan.py` for pictures, `ocr.py` for the machine reading, `book.py` for the text files, `audit.py` for the checks, `decisions.py` and `excel.py` for the questions and answers, `pdf.py` and `word.py` for the finished book. `python -m pytest tests` runs everything on a small example, which takes about two minutes.
+`SKILL.md` and `how-to-translate.md` tell the AI what to do. `engine.py` has the commands, and `core` has one file for each job: `scan.py` for pictures, `ocr.py` for the machine reading, `shamela.py` and `trace.py` for looking things up, `book.py` for the text files, `audit.py` for the checks, `decisions.py` and `excel.py` for the questions and answers, `pdf.py` and `word.py` for the finished book. `python -m pytest tests` runs everything on a small example, which takes about three minutes.

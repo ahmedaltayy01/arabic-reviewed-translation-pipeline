@@ -8,6 +8,7 @@ fill in.
 """
 
 import base64
+import datetime
 import os
 import re
 
@@ -22,19 +23,21 @@ from openpyxl.formatting.rule import FormulaRule
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Protection, Side
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
+from openpyxl.worksheet.hyperlink import Hyperlink
 
 from .arabic import norm, strip
 from .book import clean
-from .decisions import cut, say_, spot, understand
+from .decisions import A_DATE, cut, say_, spot, understand
 
 DECISIONS, GLOSSARY = 'Review decisions', 'Glossary'
 CHOICE, CHANGE = 'Your choice', 'Change it to'
 UNSURE = 'Not sure, ask again'
 NOW, QUESTION, WORD = 'English in the book now', 'Question and suggestions', 'English in the book'
+SOURCE = 'Source'
 ELSE, NEW = 'ANYTHING ELSE', 'NEW WORDS'
 
 LATIN, ARABIC = 'Calibri', 'Times New Roman'
-TEXT, QUIET, ACCENT = '262626', '7A7A7A', '5B2A66'
+TEXT, QUIET, ACCENT, LINK = '262626', '7A7A7A', '5B2A66', '2F5D8A'
 INPUT, DONE, WAIT, BAND = 'FFF9E3', 'E4F2E1', 'FBE3CF', 'F6F4F8'
 LINE = Side(style='thin', color='E4E4E4')
 FRAME = Side(style='thin', color='E9DDB2')
@@ -92,7 +95,9 @@ class Sheet:
             c = ws.cell(r, j, name)
             c.font = Font(name=LATIN, size=11, bold=True, color=QUIET)
             side = 'right' if name == 'Arabic' else 'left'
-            c.alignment = Alignment(vertical='center', horizontal=side, indent=0 if width < 10 and side == 'left' else 1)
+            c.alignment = Alignment(
+                vertical='center', horizontal=side, indent=0 if width < 10 and side == 'left' else 1
+            )
             c.border = Border(bottom=Side(style='medium', color='BFB3C6'))
             ws.column_dimensions[get_column_letter(j)].width = width
         ws.row_dimensions[r].height = 24
@@ -137,6 +142,7 @@ class Sheet:
         c.border = Border(bottom=LINE)
         if kind in ('input', 'free'):
             c.protection = Protection(locked=False)
+            c.number_format = '@'  # text, so that Excel does not make a date of 1/2
         if kind == 'input':
             c.fill = fill(INPUT)
             c.border = Border(left=FRAME, right=FRAME, top=FRAME, bottom=FRAME)
@@ -146,6 +152,12 @@ class Sheet:
         """a little space above a row, because a cell has no margin of its own"""
         self.ws.row_dimensions[self.row].height = height
         self.row += 1
+
+    def link(self, column, target, text):
+        """a cell that opens a page in the browser"""
+        c = self.put(column, text or 'open')
+        c.hyperlink = Hyperlink(ref=c.coordinate, target=target, tooltip='Opens the page in Shamela')
+        c.font = Font(name=LATIN, size=11, color=LINK, underline='single')
 
     def close(self, points):
         """the row is complete"""
@@ -175,15 +187,16 @@ class Sheet:
 
 
 # ---------------------------------------------------------------- writing
-def write(book, Q, pages, where, saved, out, again=None, crops=None):
+def write(book, Q, pages, where, saved, out, again=None, crops=None, links=None):
     """Q: the open questions. pages: {number: pages of the PDF}. where: {id of a passage: page of the PDF}.
-    saved: the packed book. again: {key: what people said last time}. crops: {key: picture of the printed line}"""
+    saved: the packed book. again: {key: what people said last time}. crops: {key: picture of the printed line}.
+    links: {key: (link, volume and page) of the source}"""
     wb = Workbook()
     hidden = wb.create_sheet('engine')
     hidden.append(['arabic-reviewed-translation', os.path.basename(book.dir)])
     title = book.cfg['title']['en'] or os.path.basename(book.dir)
     page = 'PDF page' if where else 'Page'
-    write_decisions(wb.active, hidden, Q, pages, title, page, again or {}, crops or {})
+    write_decisions(wb.active, hidden, Q, pages, title, page, again or {}, crops or {}, links or {})
     write_glossary(wb.create_sheet(GLOSSARY, 1), hidden, book, where, title)
     store = wb.create_sheet('book')
     code = base64.b64encode(saved).decode()
@@ -195,7 +208,7 @@ def write(book, Q, pages, where, saved, out, again=None, crops=None):
     return out
 
 
-def write_decisions(ws, hidden, Q, pages, title, page, again, crops):
+def write_decisions(ws, hidden, Q, pages, title, page, again, crops, links):
     ws.title = DECISIONS
     n = len(Q)
     help_ = (
@@ -213,7 +226,7 @@ def write_decisions(ws, hidden, Q, pages, title, page, again, crops):
         f'{title}: {n} {"decision" if n == 1 else "decisions"} to review' if Q else f'{title}: every decision is made'
     )
     columns = [('No.', 5), (page, 9), ('Arabic', 38), (NOW, 44)]
-    columns += [(QUESTION, 48), ('', 1.5), (CHOICE, 34), ('Name', 12), ('Note', 22)]
+    columns += [(QUESTION, 48), (SOURCE, 11) if links else ('', 1.5), (CHOICE, 34), ('Name', 12), ('Note', 22)]
     s = Sheet(ws, heading, help_, columns)
     first = s.row
     level = ''
@@ -222,7 +235,7 @@ def write_decisions(ws, hidden, Q, pages, title, page, again, crops):
             level = q.level
             colour, name, text = GROUPS[level]
             s.band(name.format(n=sum(x.level == level for x in Q)), text, colour)
-        write_question(s, hidden, q, pages, again.get(q.key), crops.get(q.key))
+        write_question(s, hidden, q, pages, again.get(q.key), crops.get(q.key), links.get(q.key))
     if Q:
         s.colours(CHOICE, first, s.row - 1)
     s.band(ELSE, 'to change? Give the page, copy the words from the PDF, and write what they should be.', ACCENT)
@@ -234,7 +247,7 @@ def write_decisions(ws, hidden, Q, pages, title, page, again, crops):
         s.close(30)
 
 
-def write_question(s, hidden, q, pages, before, crop):
+def write_question(s, hidden, q, pages, before, crop, link):
     b, f = q.items[0]
     colour = GROUPS[q.level][0]
     field = next((x for x in ('en', 'who', 'sub') if f.used in b.f.get(x, '')), 'en')
@@ -262,6 +275,8 @@ def write_question(s, hidden, q, pages, before, crop):
     s.put('Arabic', arabic, 'ar')
     s.put(NOW, rich((left, False, TEXT, 12), (options[0], True, colour, 12), (right, False, TEXT, 12)))
     cell = s.put(QUESTION, rich(*parts))
+    if link:
+        s.link(SOURCE, link[0], link[1])
     if f.why:
         cell.comment = Comment(f.why, 'The evidence', width=420, height=34 + 17 * lines(f.why, 62))
     answer = s.put(CHOICE, None, 'input', bold=True)
@@ -352,6 +367,8 @@ def about(path):
 
 
 def value(cell):
+    if isinstance(cell.value, (datetime.date, datetime.time)):
+        return f'{A_DATE}{cell.value}'
     text = re.sub(r'\s+', ' ', str(cell.value if cell.value is not None else '')).strip()
     return text.removesuffix('.0') if re.fullmatch(r'\d+\.0', text) else text
 
@@ -420,3 +437,41 @@ def read(path, unfinished=False):
             corrections.setdefault(key, []).append((name or 'the reader', new, note))
             count += 1
     return decisions, corrections, words, other, count
+
+
+# ---------------------------------------------------------------- a list of the quotations, for people who want one
+def write_quotations(book, rows, out):
+    wb = Workbook()
+    ws = wb.active
+    title = book.cfg['title']['en'] or os.path.basename(book.dir)
+    help_ = [
+        'Every hadith and saying that stands by itself, and where it was found in Shamela. Click a link to open it. The first column has the page of the Arabic book.'
+    ]
+    help_ += [
+        'Where the wording differs, the book stands first and Shamela second. Editions number their pages differently.'
+    ]
+    columns = [('Page', 9), ('Arabic', 50), (WORD, 50), ('Found in', 40), ('Volume and page', 18), ('Differences', 46)]
+    ws.title = 'Quotations'
+    s = Sheet(ws, f'{title}: quotations', help_, columns)
+    for b, r in rows:
+        start = cut(re.sub(r'﴿[\d:\-]+\|', '﴿', b.ar), 110, False)
+        english = cut(clean(b.en), 130, False)
+        s.put('Page', b.page, 'no', quiet=True)
+        s.put('Arabic', start, 'ar')
+        s.put(WORD, english)
+        known = bool(r) and r['found'] >= 0.5
+        s.put('Found in', r['work'] if known else 'not found' if r else 'not looked up', 'ar' if known else 'text')
+        if known and r['link']:
+            s.link('Volume and page', r['link'], r['place'])
+        s.put('Differences', (r['differs'] if known else '') or None, 'ar')
+        s.close(
+            max(
+                25 * lines(strip(start), 50, 14.5),
+                16 * lines(english, 48),
+                25 * lines(r['differs'] if known else '', 46, 14.5),
+            )
+            + 12
+        )
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    wb.save(out)
+    return out

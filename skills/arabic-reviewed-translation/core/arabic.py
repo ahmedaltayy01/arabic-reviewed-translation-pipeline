@@ -1,6 +1,10 @@
 """Arabic helpers: normalising, comparing, verses of the Quran."""
 
-import json, os, re, unicodedata, difflib
+import difflib
+import json
+import os
+import re
+import unicodedata
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DIGITS = str.maketrans('٠١٢٣٤٥٦٧٨٩', '0123456789')
@@ -79,9 +83,13 @@ class Quran:
         self.bare = {k: _q(v) for k, v in self.text.items()}
 
     def keys(self, ref):
-        s, v = ref.split(':')
-        a, _, b = v.partition('-')
-        return [(int(s), i) for i in range(int(a), int(b or a) + 1)]
+        m = re.fullmatch(r'(\d+):(\d+)(?:-(\d+))?', ref or '')
+        if not m:
+            raise ValueError(f'"{ref}" is not the number of a verse. Write it as 39:3 or 53:3-4')
+        keys = [(int(m[1]), i) for i in range(int(m[2]), int(m[3] or m[2]) + 1)]
+        if not keys or any(k not in self.text for k in keys):
+            raise ValueError(f'there is no verse {ref}')
+        return keys
 
     def find(self, part):
         """verse keys whose text contains this wording"""

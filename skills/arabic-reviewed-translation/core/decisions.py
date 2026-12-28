@@ -16,6 +16,7 @@ from .book import OPEN, clean, without_marks
 HISTORY = ['no', 'key', 'level', 'answer', 'who', 'remark', 'date']
 WORK = ['block', 'scope', 'ar', 'what']
 GAP = '[…]'
+A_DATE = 'a date: '
 KEEP = {
     'ok',
     'okay',
@@ -70,6 +71,7 @@ def put(file, head, rows):
 def curl(t):
     """what people type, in the style of the book: curly quotation marks and no long dashes"""
     t = re.sub(r'\s*—\s*', ', ', t).replace('–', ' to ')
+    t = re.sub(r'\s*\|\s*', ' / ', t)
     t = re.sub(r'(^|[\s(\[“])"', r'\1“', t).replace('"', '”')
     return re.sub(r"(^|[\s(\[“])'", r'\1‘', t).replace("'", '’')
 
@@ -279,6 +281,9 @@ class Answers:
                 self.leave_open(q, said)
                 continue
             answer = answers.pop()
+            if answer.startswith(A_DATE):
+                self.leave_open(q, said + ' (Excel made a date of this answer. Ask what was meant)')
+                continue
             number = int(answer) if re.fullmatch(r'[1-9]', answer) else 0
             if number > len(q.options) + 1:
                 self.leave_open(q, said + ' (there is no such suggestion)')
@@ -299,8 +304,17 @@ class Answers:
             order = self.instruction(q, number, answer, option)
             for i, (b, f) in enumerate(q.items):
                 new = '' if order or number == 1 else self.wording(f, number, answer)
+                was = f.used
                 if new:
                     self.exchange(q, b, f, new, number)
+                    if number == 0 and i == 0:
+                        self.todo(
+                            b,
+                            f'{names} wrote own words for No. {q.no}: "{answer}". They stand in the text now, in place of '
+                            f'"{clean(was)}". Read the whole sentence with them. If they are a wording, make them fit the '
+                            'sentence and compare it with the Arabic. If they are a remark or an instruction, put the old '
+                            'words back and do what is asked',
+                        )
                 if f.level == 'R':
                     self.unmark(b, f, changed=bool(new))
                 f.level = 'D'

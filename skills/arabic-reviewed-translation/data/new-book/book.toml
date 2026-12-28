@@ -25,6 +25,9 @@ language = "ara"
 text_layer = false                         # true if the PDF holds real text and is not only pictures
 running_head = ""                          # the line that stands at the top of every page
 
+[library]
+same_book = ""                             # the title of this very book in Shamela, if it is there. Hard pages are compared with it
+
 [design]
 colour = "#A8258F"
 title_size = 58

@@ -3,11 +3,16 @@
 Needs Tesseract, Poppler, and the packages pillow, numpy, opencv-python-headless, openpyxl, python-docx, weasyprint."""
 
 import csv
+import datetime
+import json
+import os
 import re
 import shutil
 import subprocess
 import sys
+import threading
 import zipfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -17,6 +22,7 @@ from PIL import Image
 SKILL = Path(__file__).resolve().parent.parent / 'skills' / 'arabic-reviewed-translation'
 EXAMPLE = SKILL / 'example'
 sys.path.insert(0, str(SKILL))
+os.environ['SHAMELA_ADDRESS'] = 'http://127.0.0.1:9'  # nothing answers there, so that no test asks the real library
 
 
 def engine(folder, *args, fails=False):
@@ -335,3 +341,161 @@ def test_clearer_picture_of_a_translated_page(started, tmp_path):
     said = engine(started, 'add', 'print', f'2={better}')
     assert 'compare it word by word' in said and '01-two-hadiths.txt line' in said
     assert 'There is no page 9' in engine(started, 'add', 'print', f'9={better}', fails=True)
+
+
+# ---------------------------------------------------------------- Shamela, with a small imitation of it on this computer
+class Library(BaseHTTPRequestHandler):
+    """answers like the public service. It is busy the first time, as the real one sometimes is"""
+
+    pages = {
+        (1, 10): (
+            'صحيح البخاري',
+            'البخاري',
+            '١/ ٦',
+            'قال إنما الأعمال بالنيات وإنما لكل امرئ ما نوى فمن كانت هجرته إلى دنيا يصيبها أو إلى امرأة ينكحها فهجرته إلى ما هاجر إليه',
+        ),
+        (2, 20): (
+            'صحيح مسلم',
+            'مسلم',
+            '٢/ ٧٠٣',
+            'إن الله طيب لا يقبل إلا طيبا وإن الله أمر المؤمنين بما أمر به المرسلين فقال وقال ثم ذكر الرجل يطيل السفر أشعث أغبر يمد يديه إلى السماء يا رب يا رب ومطعمه حرام ومشربه حرام ومسكنه حرام وغذي بالحرام فأنى يستجاب لذلك',
+        ),
+    }
+    busy = 1
+
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        ask = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        if 'id' not in ask:
+            self.send_response(202)
+            self.end_headers()
+            return
+        result = {'serverInfo': {'name': 'imitation'}}
+        if ask['method'] == 'tools/call':
+            if Library.busy:
+                Library.busy -= 1
+                text = {'error': 'busy', 'details': {'retry_after_seconds': 1}}
+            else:
+                text = {
+                    'evidence': {
+                        'sources': [
+                            {'book_id': b, 'page_id': p, 'title': t, 'author': a, 'text': words}
+                            | {'citation': {'markdown': f'[{t} ({place})](https://shamela.ws/book/{b}/{p})'}}
+                            for (b, p), (t, a, place, words) in Library.pages.items()
+                        ]
+                    }
+                }
+            result = {'content': [{'type': 'text', 'text': json.dumps(text)}], 'isError': 'error' in text}
+        body = json.dumps({'jsonrpc': '2.0', 'id': ask['id'], 'result': result}).encode()
+        self.send_response(200)
+        self.send_header('Content-Type', 'application/json')
+        self.end_headers()
+        self.wfile.write(body)
+
+
+@pytest.fixture
+def library(monkeypatch):
+    server = ThreadingHTTPServer(('127.0.0.1', 0), Library)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setenv('SHAMELA_ADDRESS', f'http://127.0.0.1:{server.server_port}')
+    Library.busy = 1
+    yield
+    server.shutdown()
+
+
+def test_quotations_are_looked_up(started, library):
+    put_text(started)
+    said = engine(started, 'check', 'print')
+    assert 'https://shamela.ws/book/2/20' in said and 'صحيح مسلم (2/703)' in said
+    assert 'وَمَلْبَسُهُ' in said and 'ومسكنه' in said  # the one word that differs
+    accept_all(started)
+    engine(started, 'review', 'print')
+    ws = load_workbook(sheet(started))['Review decisions']
+    links = [c.hyperlink.target for row in ws.iter_rows() for c in row if c.hyperlink]
+    assert 'https://shamela.ws/book/1/10' in links and 'https://shamela.ws/book/2/20' in links
+    assert 'print-quotations.xlsx' in engine(started, 'quotes', 'print')
+
+
+def test_words_can_be_looked_up(tmp_path, library):
+    said = engine(tmp_path, 'find', 'فأنى يستجاب لذلك')
+    assert 'صحيح مسلم, مسلم (2/703)  https://shamela.ws/book/2/20' in said and 'word for word' in said
+    assert 'Give Arabic words' in engine(tmp_path, 'find', 'mercy', fails=True)
+
+
+def test_without_shamela_the_ai_is_told(started):
+    put_text(started)
+    said = engine(started, 'check', 'print')
+    assert 'Shamela cannot be reached from here' in said
+    assert 'shamela_find' in engine(started, 'find', 'فأنى يستجاب لذلك')
+
+
+@pytest.mark.parametrize(
+    'ours, theirs, same',
+    [
+        ('قال الله تعالى فيه', 'قال الله فيه كلاما', True),  # words of praise
+        ('جهاد أولياءهم حق', 'جهاد أولياؤهم حق', True),  # only the seat of the hamza
+        ('السنة وحي يتلى عندنا', 'السنة وحي لا يتلى عندنا', False),  # a small word that turns the meaning
+        ('من أعيان المكلفين بعد أن', 'من أعيان المتكلمين بعد أن', False),
+    ],
+)
+def test_only_real_differences_are_named(ours, theirs, same):
+    from core.shamela import compare, tokens
+
+    assert (compare(tokens(ours), theirs)[1] == []) == same
+
+
+# ---------------------------------------------------------------- things that went wrong once
+def answer_first(folder, answer):
+    """fills in the first question and uses the sheet in another place"""
+    wb = load_workbook(sheet(folder), rich_text=True)
+    ws = wb['Review decisions']
+    head, first = cells(ws, 'Your choice')
+    r = next(r for r in range(first, ws.max_row) if isinstance(ws.cell(r, 1).value, int))
+    ws.cell(r, head['Your choice']).value = answer
+    wb.save(folder / 'filled.xlsx')
+    other = folder / 'other'
+    other.mkdir()
+    return other, engine(other, 'answer', folder / 'filled.xlsx')
+
+
+def test_a_bar_in_an_answer_does_not_break_the_book(reviewed):
+    other, said = answer_first(reviewed, 'either | or')
+    assert 'either / or' in said
+    engine(other, 'check', 'print')
+
+
+def test_a_remark_does_not_end_up_in_the_book_unseen(reviewed):
+    _, said = answer_first(reviewed, 'use mercy everywhere')
+    assert 'If they are a remark or an instruction, put the old words back' in said
+
+
+def test_a_date_made_by_excel_stays_open(reviewed):
+    _, said = answer_first(reviewed, datetime.date(2026, 2, 1))
+    assert 'still open' in said and 'Excel made a date' in said
+
+
+def test_a_damaged_sheet_is_explained(reviewed):
+    wb = load_workbook(sheet(reviewed))
+    wb['book'].delete_rows(1, 1)
+    wb.save(reviewed / 'damaged.xlsx')
+    (reviewed / 'other').mkdir()
+    assert 'is damaged' in engine(reviewed / 'other', 'answer', reviewed / 'damaged.xlsx', fails=True)
+
+
+@pytest.mark.parametrize(
+    'old, new, said',
+    [('23:51|', '23:999|', 'there is no verse 23:999'), ('23:51|', 'x|', 'the number of the verse has to stand as')]
+    + [('[body p2]', '[body p99]', 'there is no page 99')],
+)
+def test_slips_in_the_text_file_are_named(started, old, new, said):
+    put_text(started, change=lambda t: t.replace(old, new, 1))
+    assert said in engine(started, 'check', 'print')
+
+
+def test_two_books_with_the_same_short_name_are_kept_apart(reviewed):
+    settings = reviewed / 'books' / 'print' / 'book.toml'
+    settings.write_text(settings.read_text(encoding='utf-8').replace('en = "', 'en = "Another ', 1), encoding='utf-8')
+    said = engine(reviewed, 'answer', sheet(reviewed), '--unfinished')
+    assert (reviewed / 'books' / 'print-2').exists() and 'print-2' in said

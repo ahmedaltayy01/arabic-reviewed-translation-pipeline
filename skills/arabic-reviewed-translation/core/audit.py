@@ -1,10 +1,16 @@
 """The audit: every point that a machine can check, with its result. The rest is for people (see README.md)."""
 
-import csv, hashlib, os, re, unicodedata
+import csv
+import hashlib
+import os
+import re
+import unicodedata
 from collections import Counter, defaultdict
+
+from . import ocr
+from . import trace as tr
 from .arabic import norm, plain_words, words
 from .book import QUOTES, clean, verse_marks, without_marks
-from . import ocr, trace as tr
 from .pdf import contents
 
 ND = str.maketrans('٠١٢٣٤٥٦٧٨٩', '0123456789')
@@ -84,6 +90,9 @@ def coverage(audit):
         for n in range(c['first_page'], min(c['last_page'], max(have, default=0)) + 1)
         if n not in c.get('no_text', [])
     ]
+    for b in B:
+        if not c['first_page'] <= b.page <= c['last_page']:
+            p.add(b, f'there is no page {b.page}. The pages are {c["first_page"]} to {c["last_page"]}', 'nopage')
     bad = 0
     for n in want:
         f = ocr.missing_lines(book, n)
@@ -133,6 +142,8 @@ def verses(audit):
         for ref, t in L:
             n += 1
             try:
+                if '|' in t:
+                    raise ValueError(f'the number of the verse has to stand as ﴿39:3|the wording﴾: {t[:50]}')
                 if not ref:
                     h = [quran.find(x.strip()) for x in t.split('*')]
                     if any(len(x) != 1 for x in h):
@@ -467,24 +478,43 @@ def style(audit):
 
 def quotations(audit):
     """hadith and sayings in the works they come from"""
-    book, tracing = audit.book, audit.tracing
+    from .shamela import GOOD
+
+    book = audit.book
     p = audit.point(
         '17',
         'Quotations traced to their source',
         'a slip of the print inside a quotation, a wrong attribution',
-        '80% traced, the rest listed for a person',
+        'every one looked up, every difference seen by a person',
     )
-    rows = tr.trace(book) if tracing and tr_ready(book) else []
-    F = [r for _, r, _ in rows if r is not None]
-    for b, r, k in rows:
-        if r is not None and r < 0.3:
-            p.add(b, 'not found in the works searched: ' + ' '.join(tr.quotation(b)[:7]), 'tra')
+    rows, trouble = tr.trace(book, audit.tracing)
+    F, S = ([r['found'] for _, r, same in rows if r and same == which] for which in (False, True))
+    for b, r, same in rows:
+        if not r:
+            continue
+        place = f'{r["work"]} ({r["place"]}) {r["link"]}' if r['link'] else r['work']
+        words = ' '.join(plain_words(tr.quotation(b))[:7])
+        if r['found'] < 0.5:
+            where = 'in the copy of this book in Shamela' if same else f'in {r["by"]}'
+            p.add(b, f'not found {where}: {words}', 'same' if same else 'tra')
+        elif r['differs'] and r['found'] < 1:
+            p.add(b, f'the words differ (here / there) from {place}: {r["differs"]}', 'dif' + r['differs'])
+    left = sum(r is None for _, r, _ in rows)
+    if left and trouble:
+        p.add(None, f'Not every quotation was looked up. {trouble}', f'left{left}')
     p.result = (
-        f'{sum(x >= 0.8 for x in F)} of {len(F)} found almost word for word, {sum(0.3 <= x < 0.8 for x in F)} in part, {sum(x < 0.3 for x in F)} not found'
+        f'{sum(x >= GOOD for x in F)} of {len(F)} found word for word, {sum(0.5 <= x < GOOD for x in F)} with '
+        f'differences, {sum(x < 0.5 for x in F)} not found'
         if F
-        else 'no quotations, or no internet to look them up'
+        else 'none were looked up'
+        if left
+        else 'there are none'
     )
-    p.value = sum(x >= 0.3 for x in F) / len(F) if F else None
+    if trouble:
+        p.result += f'. {trouble}'
+    if S:
+        p.result += f'. {len(S)} passages compared with the copy of this book in Shamela'
+    p.value = sum(x >= 0.5 for x in F) / len(F) if F else None
     p.rows = rows
 
 
@@ -617,10 +647,6 @@ def hard_to_read(book, B, p):
             )
 
 
-def tr_ready(book):
-    return os.path.exists(book.path('sources.csv'))
-
-
 def accepted(book):
     """findings that a person has looked at: checks/accepted.csv, plus any reason written in the last column of audit.csv"""
     f = book.path('checks', 'accepted.csv')
@@ -653,7 +679,8 @@ def accepted(book):
 
 
 def files(p, f, T):
-    import subprocess, zipfile
+    import subprocess
+    import zipfile
 
     sq = lambda s: re.sub(r'[^A-Za-zʿʾĀ-žḀ-ỿ]', '', s)
     if f.endswith('.pdf'):

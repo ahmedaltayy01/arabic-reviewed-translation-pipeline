@@ -1,6 +1,9 @@
 """The clean reading PDF, in the layout of the Saudi editions (17 x 24 cm)."""
 
-import html, os, re
+import html
+import os
+import re
+
 from . import ornament as O
 from .arabic import norm, strip
 from .book import clean
@@ -166,7 +169,9 @@ class Pdf:
         return f'<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><title>{esc(T["en"])}</title><meta name="author" content="{esc(P["author"])}"><style>{css}</style></head><body>{front}{body}{self.contents()}</body></html>'
 
     def build(self, out):
-        import logging, weasyprint
+        import logging
+
+        import weasyprint
 
         logging.getLogger('weasyprint').setLevel(logging.ERROR)
         logging.getLogger('fontTools').setLevel(logging.ERROR)

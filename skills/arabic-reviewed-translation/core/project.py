@@ -1,5 +1,6 @@
 """Starting, saving and opening a book. The books stand in the folder `books` where the engine is run from."""
 
+import binascii
 import glob
 import hashlib
 import io
@@ -10,6 +11,8 @@ import subprocess
 import sys
 import unicodedata
 import zipfile
+
+import tomllib
 
 from . import scan
 from .book import Book
@@ -279,14 +282,29 @@ def pack(b):
     return f.getvalue()
 
 
+KINDS = ('.toml', '.csv', '.md', '.txt', '.png', '.jpg', '.jpeg', '.json')
+
+
 def restore(z, settings):
     """opens a packed book. One that is still here is kept as it is"""
     top = os.path.dirname(settings)
     n = re.sub(r'[^A-Za-z0-9._-]+', '-', os.path.basename(top)).strip('.') or 'book'
-    to = os.path.join(BOOKS, n)
-    if os.path.exists(to):
-        return Book(to)
-    for m in z.namelist():
+    to, k = os.path.join(BOOKS, n), 2
+    title = lambda text: tomllib.loads(text).get('title', {}).get('en')
+    packed = title(z.read(settings).decode('utf-8-sig'))
+    while os.path.exists(to):
+        with open(os.path.join(to, 'book.toml'), encoding='utf-8-sig') as f:
+            if title(f.read()) == packed:
+                return Book(to)
+        to, k = os.path.join(BOOKS, f'{n}-{k}'), k + 1  # another book with the same short name
+    room = 200_000_000  # a sheet can come from somebody else, so only what belongs to a book is taken out
+    for info in z.infolist():
+        m = info.filename
+        room -= info.file_size
+        if room < 0:
+            raise ValueError('The book in this Excel is far too large. It was not opened')
+        if not m.endswith(KINDS):
+            continue
         part = os.path.relpath(m, top) if top else m
         if m.endswith('/') or os.path.isabs(part) or '..' in part.split('/'):
             continue
@@ -306,11 +324,18 @@ def from_sheet(file):
     """the book inside an Excel sheet, or None if the sheet is not one of ours"""
     from . import excel
 
-    found = excel.about(file)
-    if not found:
-        return None
-    z = zipfile.ZipFile(io.BytesIO(found[1]))
-    return restore(z, next(n for n in z.namelist() if n.count('/') == 1 and n.endswith('/book.toml')))
+    try:
+        found = excel.about(file)
+        if not found:
+            return None
+        z = zipfile.ZipFile(io.BytesIO(found[1]))
+        settings = next(n for n in z.namelist() if n.count('/') == 1 and n.endswith('/book.toml'))
+    except (zipfile.BadZipFile, binascii.Error, StopIteration, TypeError):
+        raise ValueError(
+            f'The hidden part of {os.path.basename(file)} is damaged. Ask for the original file, or for a copy that was '
+            'saved as .xlsx with all its tabs'
+        ) from None
+    return restore(z, settings)
 
 
 def line_picture(b, key):

@@ -1,6 +1,7 @@
 """Page ornaments. All drawn from scratch, so they can be used in any book."""
 
-import base64, math
+import base64
+import math
 
 K = '#1a1a1a'
 LEAF = """<g fill="%s">

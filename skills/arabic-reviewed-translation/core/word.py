@@ -1,12 +1,20 @@
 """The Word file: the working copy, with the questions as comments and the glossary at the end."""
 
-import io, os, re, uuid, zipfile
+import io
+import os
+import re
+import uuid
+import zipfile
+
 from docx import Document
 from docx.enum.section import WD_SECTION
-from docx.enum.text import WD_ALIGN_PARAGRAPH as A, WD_LINE_SPACING as LS
-from docx.oxml import OxmlElement as OE, parse_xml
+from docx.enum.text import WD_ALIGN_PARAGRAPH as A
+from docx.enum.text import WD_LINE_SPACING as LS
+from docx.oxml import OxmlElement as OE
+from docx.oxml import parse_xml
 from docx.oxml.ns import nsdecls, qn
 from docx.shared import Mm, Pt, RGBColor
+
 from .arabic import strip
 from .book import clean
 from .pdf import contents
