@@ -9,84 +9,180 @@ A block looks like this (blank line between blocks):
     ? A | Arabic words | used: English used | or: other English // another | ask: the question | why: the evidence
 
 Block types: chapter section item body matn ayah hadith saying footnote date ornament
-Inline marks in English: *italic*  **bold lead**  ^^coloured lead^^  [[small reference]]  {{fn:1}}
+Marks in the English: *italic*  **bold lead**  ^^coloured lead^^  [[small reference]]  {{fn:1}}
+Marks in the Arabic: ﴿2:102|wording﴾ a verse, ⟦word⟧ a word that the scan does not show clearly, ⟦…⟧ cannot be read
 """
-import glob, os, re, tomllib
+
+import csv
+import glob
+import os
+import re
+import tomllib
+
 TYPES = 'chapter section item body matn ayah hadith saying footnote date ornament'.split()
 QUOTES = ('matn', 'hadith', 'saying')
+OPEN = 'RAB'  # the levels of a question that people answer
+
 
 class Flag:
-    """A question about some words. level A: please decide, B: a second look, C: only a note, D: settled.
-    options: other English that can stand in place of "used", word for word. An option that begins with ! is an instruction and not a wording.
-    ask: the question in one or two plain sentences. why: the evidence. group: questions that get one answer together"""
-    def __init__(self, level, ar, used, alt='', why='', options=(), ask='', group=''): self.level, self.ar, self.used, self.note, self.why, self.options, self.ask, self.group = level, ar, used, alt, why, list(options), ask, group
+    """A question about some words.
+
+    level    R: the scan is hard to read, A: please decide, B: a second look, C: only a note, D: settled
+    options  other English that can stand in place of "used", word for word. One that begins with ! is an instruction
+    ask      the question in one or two plain sentences
+    why      the evidence
+    group    questions with the same group get one answer together
+    box      where the words stand on the picture of the page: x1 y1 x2 y2 (level R, only if the engine cannot find them)
+    """
+
+    FIELDS = 'used|or|alt|ask|why|group|box'
+
+    def __init__(self, level, ar, used, note='', why='', options=(), ask='', group='', box=''):
+        self.level, self.ar, self.used = level, ar, used
+        self.options = list(options)
+        self.note, self.why, self.ask, self.group, self.box = note, why, ask, group, box
+
     @property
-    def alt(self): return '; '.join(o.lstrip('!') for o in self.options) or self.note
+    def open(self):
+        return self.level in OPEN
+
+    @property
+    def alt(self):
+        return '; '.join(o.lstrip('!') for o in self.options) or self.note
+
     def line(self):
-        P = [f'? {self.level}', self.ar, f'used: {self.used}'] + ([f'or: {" // ".join(self.options)}'] if self.options else []) + ([f'alt: {self.note}'] if self.note else []) + ([f'ask: {self.ask}'] if self.ask else []) + ([f'why: {self.why}'] if self.why else []) + ([f'group: {self.group}'] if self.group else []); return ' | '.join(P)
+        parts = [f'? {self.level}', self.ar, f'used: {self.used}']
+        more = (('or', ' // '.join(self.options)), ('alt', self.note), ('ask', self.ask), ('why', self.why))
+        more += (('group', self.group), ('box', self.box))
+        return ' | '.join(parts + [f'{k}: {v}' for k, v in more if v])
+
     @classmethod
-    def parse(cls, l):
-        P = l.split(' | '); m = re.match(r'\? ([A-D])$', P[0]); F = {}
-        for x in P[2:]:
-            k = re.match(r'(used|or|alt|ask|why|group): ?(.*)$', x)
-            if not k: raise ValueError('flag not in the right form: ' + l[:90])
-            F[k[1]] = k[2]
-        if not m or 'used' not in F: raise ValueError('flag not in the right form: ' + l[:90])
-        return cls(m[1], P[1], F['used'], F.get('alt', ''), F.get('why', ''), [o.strip() for o in F['or'].split(' // ')] if 'or' in F else [], F.get('ask', ''), F.get('group', ''))
+    def parse(cls, line):
+        parts = line.split(' | ')
+        level = re.match(r'\? ([RABCD])$', parts[0])
+        fields = {}
+        for x in parts[2:]:
+            m = re.match(rf'({cls.FIELDS}): ?(.*)$', x)
+            if not m:
+                raise ValueError('question not in the right form: ' + line[:90])
+            fields[m[1]] = m[2]
+        if not level or 'used' not in fields:
+            raise ValueError('question not in the right form: ' + line[:90])
+        options = [o.strip() for o in fields['or'].split(' // ')] if fields.get('or') else []
+        get = lambda k: fields.get(k, '')
+        return cls(
+            level[1], parts[1], fields['used'], get('alt'), get('why'), options, get('ask'), get('group'), get('box')
+        )
+
 
 class Block:
-    def __init__(self, type, page, f, flags, file, n): self.type, self.page, self.f, self.flags, self.file, self.n = type, page, f, flags, file, n; self.id = ''
+    """one passage. Its fields (ar, show, en, who, sub, q) are read as attributes; a field that is missing is empty"""
+
+    def __init__(self, type, page, fields, flags, file, n):
+        self.type, self.page, self.f, self.flags, self.file, self.n = type, page, fields, flags, file, n
+        self.id = ''
+
     def __getattr__(self, k):
-        if k in ('ar', 'show', 'en', 'who', 'sub', 'q', 'plain'): return self.__dict__['f'].get(k, '')
+        if k in ('ar', 'show', 'en', 'who', 'sub', 'q', 'plain'):
+            return self.__dict__['f'].get(k, '')
         raise AttributeError(k)
+
+    @property
+    def printed(self):
+        """the Arabic as it is set in the finished book"""
+        return without_marks(self.show or self.ar)
+
     def text(self):
-        L = [f'[{self.type}' + (f' p{self.page}' if self.page else '') + ']'] + [f'{k}: {v}' for k, v in self.f.items()] + [x.line() for x in self.flags]
-        return '\n'.join(L)
+        head = f'[{self.type}' + (f' p{self.page}' if self.page else '') + ']'
+        return '\n'.join([head] + [f'{k}: {v}' for k, v in self.f.items()] + [x.line() for x in self.flags])
+
 
 class Chapter:
-    def __init__(self, file, header, blocks): self.file, self.header, self.blocks = file, header, blocks
-    def save(self): open(self.file, 'w', encoding='utf-8').write((f'#header: {self.header}\n\n' if self.header else '') + '\n\n'.join(b.text() for b in self.blocks) + '\n')
+    """one text file"""
+
+    def __init__(self, file, header, blocks):
+        self.file, self.header, self.blocks = file, header, blocks
+
+    def save(self):
+        head = f'#header: {self.header}\n\n' if self.header else ''
+        with open(self.file, 'w', encoding='utf-8') as f:
+            f.write(head + '\n\n'.join(b.text() for b in self.blocks) + '\n')
+
 
 def read_file(path):
-    header = ''; blocks = []; cur = None
-    for n, l in enumerate(open(path, encoding='utf-8').read().split('\n'), 1):
-        l = l.rstrip()
-        if l.startswith('#header:'): header = l[8:].strip(); continue
-        if not l.strip() or l.startswith('#'): continue
-        m = re.match(r'\[(\w+)(?: p(\d+))?\]$', l)
-        if m:
-            if m[1] not in TYPES: raise SystemExit(f'{os.path.basename(path)} line {n}: unknown block type "{m[1]}"')
-            cur = Block(m[1], int(m[2]) if m[2] else None, {}, [], path, n); blocks.append(cur); continue
-        if l.startswith('? '):
-            try: cur.flags.append(Flag.parse(l))
-            except ValueError as e: raise SystemExit(f'{os.path.basename(path)} line {n}: {e}')
+    header, blocks = '', []
+
+    def stop(n, why):
+        raise SystemExit(f'{os.path.basename(path)} line {n}: {why}')
+
+    for n, line in enumerate(open(path, encoding='utf-8').read().split('\n'), 1):
+        line = line.rstrip()
+        if line.startswith('#header:'):
+            header = line[8:].strip()
             continue
-        m = re.match(r'(ar|show|en|who|sub|q|plain|id): ?(.*)$', l)
-        if not m: raise SystemExit(f'{os.path.basename(path)} line {n}: this line is not understood: {l[:80]}')
-        cur.f[m[1]] = m[2]
+        if not line.strip() or line.startswith('#'):
+            continue
+        head = re.match(r'\[(\w+)(?: p(\d+))?\]$', line)
+        if head:
+            if head[1] not in TYPES:
+                stop(n, f'unknown kind of passage "{head[1]}"')
+            blocks.append(Block(head[1], int(head[2]) if head[2] else None, {}, [], path, n))
+            continue
+        if not blocks:
+            stop(n, 'the file has to begin with a passage, for example [body p1]')
+        if line.startswith('? '):
+            try:
+                blocks[-1].flags.append(Flag.parse(line))
+            except ValueError as e:
+                stop(n, e)
+            continue
+        field = re.match(r'(ar|show|en|who|sub|q|plain|id): ?(.*)$', line)
+        if not field:
+            stop(n, f'this line is not understood: {line[:80]}')
+        blocks[-1].f[field[1]] = field[2]
     return Chapter(path, header, blocks)
 
+
 class Book:
+    """a folder with book.toml, glossary.csv, the text files, and what the engine keeps beside them"""
+
     def __init__(self, folder):
         self.dir = os.path.abspath(folder)
-        self.cfg = tomllib.load(open(os.path.join(self.dir, 'book.toml'), 'rb'))
-        self.chapters = [read_file(f) for f in sorted(glob.glob(os.path.join(self.dir, 'text', '*.txt')))]
-        last = 0; count = {}
-        for b in self.blocks():
-            b.page = b.page or last; last = b.page; count[b.page] = count.get(b.page, 0) + 1; b.id = f'{b.page:03d}.{count[b.page]:02d}'
-    def blocks(self): return [b for c in self.chapters for b in c.blocks]
-    def flags(self): return [(b, f) for b in self.blocks() for f in b.flags]
-    def path(self, *p): return os.path.join(self.dir, *p)
+        with open(self.path('book.toml'), 'rb') as f:
+            self.cfg = tomllib.load(f)
+        self.chapters = [read_file(f) for f in sorted(glob.glob(self.path('text', '*.txt')))]
+        last, count = 0, {}
+        for b in self.blocks():  # every passage gets a name from its page and its place on the page
+            b.page = last = b.page or last
+            count[b.page] = count.get(b.page, 0) + 1
+            b.id = f'{b.page:03d}.{count[b.page]:02d}'
+
+    def path(self, *parts):
+        return os.path.join(self.dir, *parts)
+
+    def blocks(self):
+        return [b for c in self.chapters for b in c.blocks]
+
+    def flags(self):
+        return [(b, f) for b in self.blocks() for f in b.flags]
+
     def glossary(self):
-        import csv
         p = self.path('glossary.csv')
         return list(csv.DictReader(open(p, encoding='utf-8-sig'))) if os.path.exists(p) else []
 
+
 def clean(en):
     """English without marks"""
-    en = re.sub(r'\{\{fn:\w+\}\}', '', en); en = re.sub(r'\[\[(.*?)\]\]', r'[\1]', en)
+    en = re.sub(r'\{\{fn:\w+\}\}', '', en)
+    en = re.sub(r'\[\[(.*?)\]\]', r'[\1]', en)
     return en.replace('**', '').replace('^^', '').replace('*', '')
 
+
+def without_marks(ar):
+    """Arabic without the marks for what is hard to read"""
+    return re.sub(r'⟦\s*(?:…|\.\.\.)\s*⟧', '[…]', ar).replace('⟦', '').replace('⟧', '')
+
+
 def verse_marks(ar):
-    """inline verses in Arabic: ﴿2:102|wording﴾ or ﴿wording﴾ -> (ref or None, wording)"""
+    """verses inside Arabic text: ﴿2:102|wording﴾ or ﴿wording﴾ -> (reference or None, wording)"""
     return [(m[1], m[2]) for m in re.finditer(r'﴿(?:([\d:\-]+)\|)?([^﴾]*)﴾', ar)]

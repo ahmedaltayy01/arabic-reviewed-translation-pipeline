@@ -23,7 +23,7 @@ The engine is `engine.py` in the folder of this file. Run it from your working f
 
 1. `start "FILE"`, with all pictures in one line if the book comes as pictures. It prepares the first 12 pages.
 2. Read `how-to-translate.md` and `example/text/01-two-hadiths.txt` in the folder of this file. Do this before you translate.
-3. Open the picture of every prepared page, type out the Arabic, translate it, and write the text files. This is the real work. Do every page.
+3. Open the picture of every prepared page, type out the Arabic, read the chapter as a whole, translate it, compare the English with the Arabic once more, and write the text files. This is the real work. Do every page.
 4. `check NAME`. Repair what it finds until nothing is left.
 5. `pages NAME` prepares the next pages. Repeat steps 3 and 4 until the whole book is done, without asking in between.
 6. `review NAME` makes the working PDF and the Excel. Hand over both, say in two or three sentences what to do, and stop.
@@ -32,6 +32,14 @@ The engine is `engine.py` in the folder of this file. Run it from your working f
 If a long book does not fit into one turn, stop after a portion, run `review NAME`, hand over the files so far, and tell the person to write "go on". `status NAME` says what comes next.
 
 Hand over files in the way this chat does it (in Claude, copy them to the outputs folder and present them). Keep their names.
+
+## Poor scans
+
+`start` and `pages` rate every page as good, fair or poor, and cut the poor ones into enlarged parts. Read those parts, not only the whole page. Mark a word that is not clear in the way that part 1 of `how-to-translate.md` describes, and ask a level R question. In the Excel these questions come first, with a picture of the printed line, so that a person can decide by looking. Never fill in a word because it fits, or because you know the verse or the hadith by heart.
+
+Do not stop for a poor page. Translate what can be read, and when you hand over the files, name the pages for which a clearer scan would help. When one comes, `add NAME 14=BETTER.jpg` puts it in the place of picture 14. Read the page again, repair the text, and run `check` and `review`.
+
+If nearly every page is poor, or whole lines cannot be read, say so after the first portion and ask for a better scan before you do the rest.
 
 ## Special cases
 

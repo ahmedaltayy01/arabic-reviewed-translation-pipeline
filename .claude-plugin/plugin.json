@@ -1,7 +1,12 @@
 {
   "name": "arabic-reviewed-translation",
   "displayName": "Arabic Reviewed Translation Pipeline",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Translates Arabic books and scans into English, with a working PDF and an Excel of word choices that people review together.",
-  "author": { "name": "Ahmed" }
+  "author": {
+    "name": "Ahmed"
+  },
+  "homepage": "https://github.com/ahmedaltayy01/arabic-reviewed-translation-pipeline",
+  "repository": "https://github.com/ahmedaltayy01/arabic-reviewed-translation-pipeline",
+  "license": "MIT"
 }

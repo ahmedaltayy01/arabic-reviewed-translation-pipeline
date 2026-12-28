@@ -7,14 +7,31 @@ Accuracy to what the author said comes before everything else. Readability comes
 Open the picture of each page (`images/p001.png` and so on, in the folder of the book). If a word is small or unclear, cut out that part and enlarge it.
 
 1. Type exactly what is printed, with every word, number and punctuation mark. Do not correct, modernise or complete anything, even where you are sure that the print is wrong or where a verse or hadith is worded differently from what you know.
-2. Then compare your typing with the machine reading of the page (`ocr/p001.txt`). Wherever they differ, look at the picture again. The picture decides.
+2. Then compare your typing with the machine reading of the page (`ocr/p001.txt`). Wherever they differ, look at the picture again. The picture decides. Never correct your Arabic from the sense alone or from the machine reading alone.
 3. Leave out the running head, the page number and ornaments. Type vowel marks only where the print has them. Write ﷺ for the symbol. In a heading, put full vowel marks.
 4. Footnotes only where the page has them. Never add one of your own.
 5. Covers, empty pages, the publisher's page and the printed contents list are not translated. Put their numbers into `no_text` in `book.toml`.
 
-## 2. Translate twice, then compare
+**Pages that are hard to read.** `pages` names them, and cuts each into three enlarged parts (`p014-part1.png` and so on). Read the parts, twice. On a poor scan an AI does not leave a gap where it cannot see. It writes a real word that fits the sentence, often from memory, and that mistake looks perfectly right. So sort every word into one of three:
 
-For every passage make two versions in your mind before you write one down: the first as close to the Arabic as good English allows, the second as a careful English author would say it to a reader who has no Arabic. Where the two differ only in style, take the clearer one. Where they differ in meaning, take the one that the Arabic and the context support, and ask a question (part 4).
+- You can see it: type it.
+- You can see most of it, but a letter or a dot is not clear: type your reading between marks, `⟦يعلم⟧`, translate it, and ask a level R question with the other possible readings.
+- You cannot read it: write `⟦…⟧` in the Arabic and `[…]` in the English, and ask a level R question.
+
+Verses and hadith that you know by heart are where this goes wrong most easily. What you remember is not what the page says.
+
+## 2. Translate the whole, polish once, then compare
+
+1. **Read first.** Read the whole chapter, or the whole portion, before you translate a line of it, and read `notes.md`. A sentence is translated in the light of its chapter.
+2. **Translate** the chapter, close to the Arabic.
+3. **Polish** it once, passage by passage, as a careful English author would say it to a reader who has no Arabic. Change the English only for a reason. Once is enough.
+4. **Compare** every polished passage with the Arabic again, word by word. Polishing makes English smoother and it does not make it more faithful. Meaning is lost in just this step, so the comparison always comes last.
+
+Where the close version and the smooth version differ in meaning, take the one that the Arabic and the context support, and ask a question (part 4).
+
+Keep `notes.md` under one page: who speaks, how the author writes, how names and abbreviations are written, what was decided and why. It is read before every new portion and travels with the book.
+
+The rules:
 
 1. Translate everything and add nothing. Every sentence, chain of narration, reference, volume and page number is kept. A word that the reader needs and that is not in the Arabic stands in [square brackets].
 2. Keep the strength of every statement. "It is said", "perhaps", "most scholars", "by consensus", "obligatory", "disliked" and "forbidden" are never exchanged for one another. Never soften a ruling and never make it harder.
@@ -25,6 +42,7 @@ For every passage make two versions in your mind before you write one down: the 
 7. ﷺ stands wherever the Arabic has it. Other formulas are translated: "may Allah be pleased with him", "may Allah have mercy on him".
 8. Plain, modern, complete sentences in British spelling, about 20 words on average. A long Arabic sentence may become two or three, as long as no condition is separated from its ruling. No long dashes, no ornament that is not in the Arabic. Curly quotation marks: “ ” and ‘ ’.
 9. If the print seems wrong (a slip, a lost word, a wrong reference), translate what is printed and ask a level A question with the reading you suspect. Never correct in silence.
+10. Where the Arabic can be understood in two ways, do not choose in silence. Keep both open in the English if that is possible, and if it is not, ask.
 
 If you have web search, look up what you are not sure of: the source of a hadith, a name, a technical term. Do not trust your memory for a reference.
 
@@ -59,11 +77,12 @@ One file for each chapter in the folder `text`, named so that they sort in order
 
 A question is for a person who has little time. Ask only if the book would really change after the answer. Whatever the Arabic, the context or the sources can settle, settle it and write it down as a C.
 
-- **A**: the meaning or a ruling changes with the choice, or the Arabic itself is in doubt.
+- **R**: the scan is hard to read here (part 1). In `ask:` say what you read and what else it could be. The Excel shows a picture of the printed line beside the question. For a gap, take the word beside it into the question, in the Arabic and in the English, so that everyone sees where it is: `? R | وغذي ⟦…⟧ | used: nourished with […] | ask: I cannot read the word after “nourished with”. What stands in the print?` If the engine cannot find the line, give its place on the picture of the page at the end of the question: `| box: 120 840 1490 910` (left, top, right, bottom).
+- **A**: the meaning or a ruling changes with the choice, or the print itself seems wrong.
 - **B**: two good wordings that a reader would understand differently, and every important term of the book when it comes up for the first time.
 - **C**: only a note. Nobody has to answer it.
 
-Every A and B goes into the Excel, where a person picks one of your suggestions. Expect about three to eight in ten pages. Each one has:
+Every R, A and B goes into the Excel, where a person picks one of your suggestions. Expect about three to eight in ten pages. Each one has:
 
 - the Arabic words exactly as they stand in `ar:`
 - `used:` the English words exactly as they stand in `en:`, letter for letter, long enough that another wording can take their place. This is always the wording you recommend

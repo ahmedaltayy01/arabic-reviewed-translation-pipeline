@@ -19,6 +19,12 @@ In Claude Code: `/plugin install arabic-reviewed-translation --marketplace ahmed
 2. **Fill in the Excel.** You get a working PDF and an Excel with two parts. *Review decisions* has the doubtful words, with the same numbers as in the PDF and suggestions to pick from. *Glossary* has the words that are translated in the same way in the whole book. Leave a yellow cell empty if the English is right. You can share the Excel and fill it in together.
 3. **Upload the Excel.** The text is changed, and you get the final PDF and Word file. This works in any chat that has the skill, because the Excel holds the whole book.
 
+## Poor scans
+
+Every page is rated before it is read. Poor pages are straightened and enlarged, and the machine reading that is used as a cross check tries several ways of cleaning them. A word that cannot be read for certain is never filled in quietly. It goes to the top of the Excel in red, with a picture of the printed line, and you decide. If a page is too poor, attach a clearer picture of it and say which page it is.
+
+A sharp photo or a scan at 300 dpi is best. In a test with printed pages that were spoiled on purpose, the machine reading stayed good down to about 50 dpi and lost about half of the words near 25 dpi and under heavy blur. Dots that are gone from the picture cannot be brought back by any program.
+
 ## ChatGPT
 
 Attach the same zip to the chat together with the book, and write "Follow SKILL.md in the zip and translate this book." It was built and tested in the workspace of Claude and has not been tried in ChatGPT. Send a scan as pictures there, because most accounts can only read the text of a PDF.
@@ -27,4 +33,10 @@ Attach the same zip to the chat together with the book, and write "Follow SKILL.
 
 Have someone who knows Arabic read it. The checks can show that nothing is missing. They cannot show that the meaning is right.
 
-Fonts and data by others are listed in [LICENCES.md](skills/arabic-reviewed-translation/LICENCES.md).
+## Free to use and adapt
+
+The code and the instructions are under the [MIT licence](LICENSE). You can use them, change them, share them and build on them, for any purpose, as long as the licence text stays with them. A translation that you make with it is yours, and the rights in the Arabic book stay with its owner. The fonts and the data were made by others and keep their own terms, which are listed in [LICENCES.md](skills/arabic-reviewed-translation/LICENCES.md).
+
+## If you change the code
+
+`SKILL.md` and `how-to-translate.md` tell the AI what to do. `engine.py` has the commands, and `core` has one file for each job: `scan.py` for pictures, `ocr.py` for the machine reading, `book.py` for the text files, `audit.py` for the checks, `decisions.py` and `excel.py` for the questions and answers, `pdf.py` and `word.py` for the finished book. `python -m pytest tests` runs everything on a small example, which takes about two minutes.

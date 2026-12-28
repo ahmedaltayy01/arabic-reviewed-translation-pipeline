@@ -1,4 +1,8 @@
-# Parts made by others
+# Licences
+
+The code (`engine.py`, `core`), the instructions and the guide are free to use, change and share under the MIT licence in `LICENSE`. The parts below were made by others and keep their own terms.
+
+## Parts made by others
 
 | Part | Source | Terms |
 |---|---|---|

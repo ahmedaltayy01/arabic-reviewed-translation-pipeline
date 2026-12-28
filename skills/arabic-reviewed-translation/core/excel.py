@@ -1,113 +1,422 @@
-"""The Excel sheet in two parts, the review decisions and the glossary, and (hidden) the book itself, so that the sheet alone is enough to go on."""
-import base64, os, re
+"""The Excel sheet that people fill in. It has two parts, the review decisions and the glossary.
+
+Two hidden tabs travel with it: `engine` says which row belongs to which question, and `book` holds the whole
+book as a packed zip, so that the Excel alone is enough to go on in another chat.
+
+The look is kept quiet on purpose: white rows, thin lines between them, and only one tinted column, the one to
+fill in.
+"""
+
+import base64
+import os
+import re
+
 from openpyxl import Workbook, load_workbook
 from openpyxl.cell.rich_text import CellRichText, TextBlock
 from openpyxl.cell.text import InlineFont
 from openpyxl.comments import Comment
+from openpyxl.drawing.image import Image as Picture
+from openpyxl.drawing.spreadsheet_drawing import AnchorMarker, OneCellAnchor
+from openpyxl.drawing.xdr import XDRPositiveSize2D
 from openpyxl.formatting.rule import FormulaRule
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Protection, Side
+from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
+
 from .arabic import norm, strip
 from .book import clean
-from .decisions import cut, ekey, say_, spot
-FN = 'Arial'; fill = lambda c: PatternFill('solid', fgColor=c); LINE = Border(bottom=Side(style='thin', color='D0D0D0'), right=Side(style='thin', color='EDEDED')); UNSURE = 'Not sure, ask again'
-HEAD = ('Your choice', 'Better English, only if needed'); DEC = 'Review decisions'; GLO = 'Glossary'; ELSE = 'ANYTHING ELSE'; NEW = 'NEW WORDS'
-def lines(t, w, size=11): return sum(max(1, -(-len(x) // max(1, int(w * 10.2 / size)))) for x in str(t).split('\n'))
-def same(t): return re.sub(r'\s+', ' ', str(t)).strip().casefold().replace('’', "'").replace('‘', "'").replace('“', '"').replace('”', '"')
-def sheet(ws, title, how, cols):
-    ws.sheet_view.showGridLines = False; ws['A1'] = title; ws['A1'].font = Font(name=FN, size=16, bold=True, color='5B2A66'); ws.row_dimensions[1].height = 26
-    for i, t in enumerate(how, 2): ws.cell(i, 1, t).font = Font(name=FN, size=11); ws.row_dimensions[i].height = 17
-    r = len(how) + 3
-    for j, (t, w) in enumerate(cols, 1):
-        c = ws.cell(r, j, t); c.font = Font(name=FN, size=11, bold=True, color='FFFFFF'); c.fill = fill('5B2A66'); c.alignment = Alignment(wrap_text=True, vertical='center', horizontal='left', indent=1); ws.column_dimensions[chr(64 + j)].width = w
-    ws.row_dimensions[r].height = 34; ws.freeze_panes = ws.cell(r + 1, 1); ws.print_title_rows = f'{r}:{r}'; p = ws.protection; p.sheet = True; p.formatColumns = p.formatRows = False
-    ws.page_setup.orientation = 'landscape'; ws.page_setup.paperSize = 9; ws.page_setup.fitToWidth = 1; ws.page_setup.fitToHeight = 0; ws.sheet_properties.pageSetUpPr.fitToPage = True; return r + 1
-def cell(ws, r, j, v, kind='en', bold=False, colour=None):
-    c = ws.cell(r, j); c.value = v; c.border = LINE; ar = kind == 'ar'; c.font = Font(name=FN, size=14 if ar else 11, bold=bold)
-    c.alignment = Alignment(wrap_text=True, vertical='top', horizontal='right' if ar else 'center' if kind == 'no' else 'left', readingOrder=2 if ar else 1, indent=0 if kind == 'no' else 1)
-    if colour: c.fill = fill(colour)
-    if kind == 'open': c.fill = fill('FFF2B3'); c.protection = Protection(locked=False)
-    return c
+from .decisions import cut, say_, spot, understand
 
-def write(book, Q, pages, where, saved, out, again=None):
-    """Q: the open questions. pages: {number: pages of the PDF}. where: {id of a passage: page of the PDF}. saved: the whole book as the bytes of a zip"""
-    again = again or {}; wb = Workbook(); ws = wb.active; en = wb.create_sheet('engine'); bk = wb.create_sheet('book'); en.append(['arabic-reviewed-translation', os.path.basename(book.dir)]); T = book.cfg['title']['en'] or os.path.basename(book.dir)
-    ws.title = DEC; red = InlineFont(rFont=FN, sz=11, b=True, color='C00000'); std = InlineFont(rFont=FN, sz=11); num = InlineFont(rFont=FN, sz=11, b=True, color='5B2A66'); page = 'PDF page' if where else 'Arabic page'; y = 7
-    cols = [('No.', 5), (page, 7), ('Arabic', 32), ('The sentence in the book now', 40), ('Question', 32), ('Suggestions. 1 is in the book now', 42), (HEAD[0], 32), ('Name', 11), ('Note', 20)]
-    def band(ws, r, t, colour, n):
-        for j in range(1, n + 1): ws.cell(r, j).fill = fill(colour)
-        ws.cell(r, 1, t).font = Font(name=FN, size=12, bold=True); ws.row_dimensions[r].height = 24; return r + 1
-    r = first = sheet(ws, f'{T}: {len(Q)} {"decision" if len(Q) == 1 else "decisions"} to review' if Q else f'{T}: every decision is made', ['1. Open the working PDF next to this sheet. The numbers are the same in both.', '2. In the yellow column, click the cell and pick from its list, or type your own English. If suggestion 1 is right, leave the cell empty.', '3. Look at the second tab, “Glossary”, for the words that are used in the whole book.', '4. Share the file and fill it in together if you like. When you are done, upload it to Claude, and the text is changed.', 'Point at a question to read the evidence behind it.'] if Q else ['Nothing is open. To change something later, write it at the bottom of this tab or in the glossary, and upload the file to Claude.'], cols); part = ''
-    for q in Q:
-        if q.level != part:
-            part = q.level; k = sum(x.level == part for x in Q)
-            r = band(ws, r, f'PLEASE DECIDE ({k}). The meaning depends on these. They are yellow in the PDF.' if part == 'A' else f'A SECOND LOOK ({k}). Change one only if you would say it better. They are blue in the PDF.', 'FFE08A' if part == 'A' else 'CFE2F7', len(cols))
-        b, f = q.items[0]; k = next((x for x in ('en', 'who', 'sub') if f.used in b.f.get(x, '')), 'en'); raw = b.f.get(k, ''); i = max(0, raw.find(f.used)); x, z = raw[:i], raw[i + len(f.used):]; bef = cut(clean(x).strip(), 120, True) + (' ' if x.endswith(' ') else ''); aft = (' ' if z.startswith(' ') else '') + cut(clean(z).strip(), 110, False)
-        S = [clean(f.used)] + [say_(o) for o in q.options]; en.append(['choice', q.no, q.key, len(S)] + S + [UNSURE]); e = en.max_row; more = len(q.items) - 1; ask = q.ask + (f' (The same in {more} more {"place" if more == 1 else "places"}.)' if more else '') + (f'\nNot settled last time: {again[q.key]}' if again.get(q.key) else ''); P = sorted(set(pages.get(q.no, []))) if pages else [b.page]; ar = spot(b, f)
-        cell(ws, r, 1, q.no, 'no', True); cell(ws, r, 2, P[0] if len(P) == 1 else ', '.join(map(str, P)), 'no'); cell(ws, r, 3, ar, 'ar'); cell(ws, r, 4, CellRichText(*([TextBlock(std, bef)] if bef else []), TextBlock(red, S[0]), *([TextBlock(std, aft)] if aft else []))); a = cell(ws, r, 5, ask, bold=True)
-        if f.why: a.comment = Comment(f.why, 'The evidence', width=420, height=30 + 17 * lines(f.why, 60))
-        cell(ws, r, 6, CellRichText(*(x_ for j, t in enumerate(S, 1) for x_ in (TextBlock(num, f'{j}   '), TextBlock(std, t + ('\n' if j < len(S) else ''))))))
-        for j in range(3): cell(ws, r, y + j, None, 'open', bold=j == 0)
-        dv = DataValidation(type='list', formula1=f'engine!$E${e}:${chr(69 + len(S))}${e}', allow_blank=True, showErrorMessage=False); ws.add_data_validation(dv); dv.add(ws.cell(r, y))
-        ws.row_dimensions[r].height = min(400, 10 + max(20 * lines(strip(str(ar)), 33, 12), 14.5 * lines(bef + S[0] + aft, 39), 15 * lines(ask, 29), sum(14.5 * lines(s, 38) for s in S))); r += 1
-    if Q: L = chr(64 + y); G = f'{L}{first}:{L}{r - 1}'; ws.conditional_formatting.add(G, FormulaRule(formula=[f'{L}{first}="{UNSURE}"'], fill=PatternFill('solid', bgColor='F6B26B'), stopIfTrue=True)); ws.conditional_formatting.add(G, FormulaRule(formula=[f'LEN({L}{first})>0'], fill=PatternFill('solid', bgColor='B7DDB0')))
-    r = band(ws, r, f'{ELSE} in the PDF that should be changed? Copy the words into “The sentence in the book now” and write what they should be under “Your choice”.', 'E7E0EC', len(cols))
-    for r in range(r, r + 12):
-        for j in range(1, len(cols) + 1): cell(ws, r, j, None, 'open' if j in (2, 4, 7, 8, 9) else 'en')
-        ws.row_dimensions[r].height = 32
-    ws.sheet_view.zoomScale = 85
-    # the glossary: every fixed term that the book uses
-    gl = wb.create_sheet(GLO, 1); C = [('Arabic', 26), ('English in the book', 34), ('Times', 8), ('First page', 8), ('Note', 46), ('Change it to', 34), ('Name', 12), ('Note of the reviewer', 28)]
-    r = sheet(gl, f'{T}: the glossary', ['These words are translated in the same way in the whole book.', 'If a word is right, do nothing. If not, write the better English in the yellow column. It is then changed everywhere.'], C); g0 = r; B = [b for b in book.blocks() if b.ar and b.en]
-    for g in book.glossary():
-        pat = re.compile(g['forms'] or re.escape(norm(g['ar']))); H = [(b, len(pat.findall(norm(b.ar)))) for b in B]; H = [(b, k) for b, k in H if k]
-        if not H: continue
-        cell(gl, r, 1, g['ar'], 'ar', True); cell(gl, r, 2, g['en'], bold=True); cell(gl, r, 3, sum(k for _, k in H), 'no'); cell(gl, r, 4, where.get(H[0][0].id, H[0][0].page) if where else H[0][0].page, 'no'); cell(gl, r, 5, g.get('note') or None); [cell(gl, r, 6 + j, None, 'open', bold=j == 0) for j in range(3)]
-        en.append(['word', r, g['ar'], 0, g['en']]); gl.row_dimensions[r].height = 10 + max(20 * lines(g['ar'], 25, 14), 14.5 * lines(g['en'], 31), 14.5 * lines(g.get('note') or '', 43)); r += 1
-    if r > g0: gl.conditional_formatting.add(f'F{g0}:F{r - 1}', FormulaRule(formula=[f'LEN(F{g0})>0'], fill=PatternFill('solid', bgColor='B7DDB0')))
-    r = band(gl, r, f'{NEW} that should always be translated in the same way: write the Arabic and the English.', 'E7E0EC', len(C))
-    for r in range(r, r + 8):
-        for j in range(1, len(C) + 1): cell(gl, r, j, None, 'open' if j in (1, 6, 7, 8) else 'en'); gl.cell(r, 1).font = Font(name=FN, size=14)
-        gl.row_dimensions[r].height = 24
+DECISIONS, GLOSSARY = 'Review decisions', 'Glossary'
+CHOICE, CHANGE = 'Your choice', 'Change it to'
+UNSURE = 'Not sure, ask again'
+NOW, QUESTION, WORD = 'English in the book now', 'Question and suggestions', 'English in the book'
+ELSE, NEW = 'ANYTHING ELSE', 'NEW WORDS'
+
+LATIN, ARABIC = 'Calibri', 'Times New Roman'
+TEXT, QUIET, ACCENT = '262626', '7A7A7A', '5B2A66'
+INPUT, DONE, WAIT, BAND = 'FFF9E3', 'E4F2E1', 'FBE3CF', 'F6F4F8'
+LINE = Side(style='thin', color='E4E4E4')
+FRAME = Side(style='thin', color='E9DDB2')
+# level of a question -> (colour of its words, heading of the group)
+GROUPS = {
+    'R': ('B42318', 'HARD TO READ ({n})', 'The scan is not clear here. Look at the picture and say what it says.'),
+    'A': ('B45309', 'PLEASE DECIDE ({n})', 'The meaning depends on these. They are yellow in the PDF.'),
+    'B': ('1D4E89', 'A SECOND LOOK ({n})', 'Change one only if you would say it better. They are blue in the PDF.'),
+}
+
+
+# ---------------------------------------------------------------- small helpers
+def fill(colour):
+    return PatternFill('solid', fgColor=colour)
+
+
+def lines(text, width, size=12):
+    """about how many lines a text needs in a column of this width"""
+    room = max(1, int(width * 12.4 / size))
+    return sum(max(1, -(-len(x) // room)) for x in str(text).split('\n'))
+
+
+def same(text):
+    """a text without the differences that a spreadsheet program can make"""
+    t = re.sub(r'\s+', ' ', str(text)).strip().casefold()
+    return t.translate(str.maketrans('’‘“”', '\'\'""'))
+
+
+def rich(*parts):
+    """(text, bold, colour, size) -> the content of one cell"""
+    return CellRichText(
+        *(
+            TextBlock(InlineFont(rFont=LATIN, sz=size, b=bold, color=colour), text)
+            for text, bold, colour, size in parts
+            if text
+        )
+    )
+
+
+class Sheet:
+    """one visible tab: a title, a few lines of help, and a table"""
+
+    def __init__(self, ws, title, help_, columns):
+        self.ws, self.columns = ws, columns
+        self.number = {name: j for j, (name, _) in enumerate(columns, 1)}
+        ws.sheet_view.showGridLines = False
+        ws['A1'] = title
+        ws['A1'].font = Font(name=LATIN, size=18, bold=True, color=ACCENT)
+        ws.row_dimensions[1].height = 34
+        for i, text in enumerate(help_, 2):
+            ws.cell(i, 1, text).font = Font(name=LATIN, size=12, color='4A4A4A')
+            ws.row_dimensions[i].height = 19
+        r = len(help_) + 3
+        for j, (name, width) in enumerate(columns, 1):
+            c = ws.cell(r, j, name)
+            c.font = Font(name=LATIN, size=11, bold=True, color=QUIET)
+            side = 'right' if name == 'Arabic' else 'left'
+            c.alignment = Alignment(vertical='center', horizontal=side, indent=0 if width < 10 and side == 'left' else 1)
+            c.border = Border(bottom=Side(style='medium', color='BFB3C6'))
+            ws.column_dimensions[get_column_letter(j)].width = width
+        ws.row_dimensions[r].height = 24
+        ws.freeze_panes = ws.cell(r + 1, 1)
+        ws.print_title_rows = f'{r}:{r}'
+        ws.protection.sheet = True
+        ws.protection.formatColumns = ws.protection.formatRows = False
+        ws.page_setup.orientation, ws.page_setup.paperSize = 'landscape', 9
+        ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = 1, 0
+        ws.sheet_properties.pageSetUpPr.fitToPage = True
+        ws.page_margins.left = ws.page_margins.right = 0.4
+        ws.page_margins.top = ws.page_margins.bottom = 0.5
+        self.row = r + 1
+
+    def band(self, title, text, colour):
+        """the heading of a group of rows"""
+        ws, r = self.ws, self.row
+        ws.row_dimensions[r].height = 12
+        r += 1
+        for j in range(1, len(self.columns) + 1):
+            ws.cell(r, j).fill = fill(BAND)
+        ws.cell(r, 1).value = rich((title, True, colour, 13), (f'    {text}', False, '4A4A4A', 12))
+        ws.cell(r, 1).alignment = Alignment(vertical='center', indent=0)
+        ws.row_dimensions[r].height = 28
+        self.row = r + 1
+
+    def put(self, column, value, kind='text', bold=False, quiet=False, middle=False):
+        """one cell under this heading. kind: text, ar (Arabic), no (a number), input (to fill in), free (optional, to fill in)"""
+        c = self.ws.cell(self.row, self.number[column])
+        c.value = value
+        arabic = kind == 'ar'
+        c.font = Font(
+            name=ARABIC if arabic else LATIN, size=16 if arabic else 12, bold=bold, color=QUIET if quiet else TEXT
+        )
+        c.alignment = Alignment(
+            wrap_text=True,
+            vertical='center' if middle else 'top',
+            horizontal='right' if arabic else 'left',
+            readingOrder=2 if arabic else 1,
+            indent=0 if kind == 'no' else 1,
+        )
+        c.border = Border(bottom=LINE)
+        if kind in ('input', 'free'):
+            c.protection = Protection(locked=False)
+        if kind == 'input':
+            c.fill = fill(INPUT)
+            c.border = Border(left=FRAME, right=FRAME, top=FRAME, bottom=FRAME)
+        return c
+
+    def air(self, height=7):
+        """a little space above a row, because a cell has no margin of its own"""
+        self.ws.row_dimensions[self.row].height = height
+        self.row += 1
+
+    def close(self, points):
+        """the row is complete"""
+        for j in range(1, len(self.columns) + 1):
+            c = self.ws.cell(self.row, j)
+            if not c.border.bottom.style:
+                c.border = Border(bottom=LINE)
+        self.height(points)
+        self.row += 1
+
+    def height(self, points):
+        self.ws.row_dimensions[self.row].height = min(400, points)
+
+    def colours(self, column, first, last):
+        """a cell turns green when it is answered, and orange when somebody is not sure"""
+        if last < first:
+            return
+        L = get_column_letter(self.number[column])
+        area = f'{L}{first}:{L}{last}'
+        unsure = FormulaRule(
+            formula=[f'{L}{first}="{UNSURE}"'], fill=PatternFill('solid', bgColor=WAIT), stopIfTrue=True
+        )
+        self.ws.conditional_formatting.add(area, unsure)
+        self.ws.conditional_formatting.add(
+            area, FormulaRule(formula=[f'LEN({L}{first})>0'], fill=PatternFill('solid', bgColor=DONE))
+        )
+
+
+# ---------------------------------------------------------------- writing
+def write(book, Q, pages, where, saved, out, again=None, crops=None):
+    """Q: the open questions. pages: {number: pages of the PDF}. where: {id of a passage: page of the PDF}.
+    saved: the packed book. again: {key: what people said last time}. crops: {key: picture of the printed line}"""
+    wb = Workbook()
+    hidden = wb.create_sheet('engine')
+    hidden.append(['arabic-reviewed-translation', os.path.basename(book.dir)])
+    title = book.cfg['title']['en'] or os.path.basename(book.dir)
+    page = 'PDF page' if where else 'Page'
+    write_decisions(wb.active, hidden, Q, pages, title, page, again or {}, crops or {})
+    write_glossary(wb.create_sheet(GLOSSARY, 1), hidden, book, where, title)
+    store = wb.create_sheet('book')
     code = base64.b64encode(saved).decode()
-    for i in range(0, len(code), 30000): bk.append([code[i:i + 30000]])
-    en.sheet_state = bk.sheet_state = 'hidden'; os.makedirs(os.path.dirname(out), exist_ok=True); wb.save(out); return out
+    for i in range(0, len(code), 30000):
+        store.append([code[i : i + 30000]])
+    hidden.sheet_state = store.sheet_state = 'hidden'
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    wb.save(out)
+    return out
 
-def about(path):
-    """-> name of the book and the book itself as the bytes of a zip, or None if this is not one of our sheets"""
-    try: wb = load_workbook(path, read_only=True, data_only=True)
-    except Exception: return None
-    if 'engine' not in wb.sheetnames or 'book' not in wb.sheetnames: return None
-    a = next(wb['engine'].iter_rows(min_row=1, max_row=1, values_only=True)); return str(a[1]), base64.b64decode(''.join(str(r[0]) for r in wb['book'].iter_rows(values_only=True) if r and r[0]))
-def read(path, unfinished=False):
-    """-> decisions {key: [(who, answer, note)]}, corrections of whole passages {key: [(who, English, note)]}, words [(Arabic, English, who, note)], anything else [(page, words now, words wanted, who, note)], how many cells were filled in"""
-    wb = load_workbook(path, data_only=True); D = {}; C = {}; W = []; X = []; n = 0; E = [list(r) for r in wb['engine'].iter_rows(min_row=2, values_only=True)]; Q = {int(r[1]): r for r in E if r[0] == 'choice'}; val = lambda c: re.sub(r'\s+', ' ', str(c.value if c.value is not None else '')).strip()
-    def top(ws, title):
-        for row in ws.iter_rows(min_row=1, max_row=12):
-            for c in row:
-                if c.value == title: return row[0].row, c.column
-        return None, None
-    def cells(row, y): return [val(row[y - 1 + j]) if y - 1 + j < len(row) else '' for j in range(3)]
-    ws = next((wb[t] for t in (DEC, 'Choices') if t in wb.sheetnames), None); h, y = top(ws, HEAD[0]) if ws else (None, None); rest = False
-    for row in ws.iter_rows(min_row=h + 1) if h else []:
-        v = val(row[0]).removesuffix('.0'); rest = rest or v.startswith(ELSE); a, who, note = cells(row, y); who = who or 'the reader'
-        if rest:
-            now = val(row[3])
-            if not v and (now or a or note): X.append((val(row[1]).removesuffix('.0'), now, a, who, note)); n += 1
+
+def write_decisions(ws, hidden, Q, pages, title, page, again, crops):
+    ws.title = DECISIONS
+    n = len(Q)
+    help_ = (
+        [
+            'Open the working PDF beside this sheet. The numbers are the same in both.',
+            'Click a yellow cell and pick from its list, or type your own words. Leave it empty if suggestion 1 is right.',
+            'Then look at the second tab, Glossary. When you are done, upload this file to Claude, and the text is changed.',
+        ]
+        if Q
+        else [
+            'Nothing is open. To change something later, write it below or in the glossary, and upload this file to Claude.'
+        ]
+    )
+    heading = (
+        f'{title}: {n} {"decision" if n == 1 else "decisions"} to review' if Q else f'{title}: every decision is made'
+    )
+    columns = [('No.', 5), (page, 9), ('Arabic', 38), (NOW, 44)]
+    columns += [(QUESTION, 48), ('', 1.5), (CHOICE, 34), ('Name', 12), ('Note', 22)]
+    s = Sheet(ws, heading, help_, columns)
+    first = s.row
+    level = ''
+    for q in Q:
+        if q.level != level:
+            level = q.level
+            colour, name, text = GROUPS[level]
+            s.band(name.format(n=sum(x.level == level for x in Q)), text, colour)
+        write_question(s, hidden, q, pages, again.get(q.key), crops.get(q.key))
+    if Q:
+        s.colours(CHOICE, first, s.row - 1)
+    s.band(ELSE, 'to change? Give the page, copy the words from the PDF, and write what they should be.', ACCENT)
+    s.air()
+    for _ in range(10):
+        for name in (page, NOW, 'Name', 'Note'):
+            s.put(name, None, 'free')
+        s.put(CHOICE, None, 'input')
+        s.close(30)
+
+
+def write_question(s, hidden, q, pages, before, crop):
+    b, f = q.items[0]
+    colour = GROUPS[q.level][0]
+    field = next((x for x in ('en', 'who', 'sub') if f.used in b.f.get(x, '')), 'en')
+    raw = b.f.get(field, '')
+    i = max(0, raw.find(f.used))
+    left, right = raw[:i], raw[i + len(f.used) :]
+    left = cut(clean(left).strip(), 120, True) + (' ' if left.endswith(' ') else '')
+    right = (' ' if right.startswith(' ') else '') + cut(clean(right).strip(), 110, False)
+    options = [clean(f.used)] + [say_(o) for o in q.options]
+    hidden.append(['choice', q.no, q.key, len(options), *options, UNSURE])
+
+    more = len(q.items) - 1
+    ask = q.ask + (f' (The same in {more} more {"place" if more == 1 else "places"}.)' if more else '')
+    parts = [(ask, True, TEXT, 12)]
+    if before:
+        parts.append((f'\nNot settled last time: {before}', False, 'B42318', 11))
+    for k, o in enumerate(options, 1):
+        parts += [(('\n\n' if k == 1 else '\n') + f'{k}   ', True, ACCENT, 12), (o, False, TEXT, 12)]
+    P = sorted(set(pages.get(q.no, []))) if pages else [b.page]
+    arabic = spot(b, f, colour, ARABIC, 16)
+
+    s.air()
+    s.put('No.', q.no, 'no', bold=True)
+    s.put(s.columns[1][0], P[0] if len(P) == 1 else ', '.join(map(str, P)), 'no', quiet=True)
+    s.put('Arabic', arabic, 'ar')
+    s.put(NOW, rich((left, False, TEXT, 12), (options[0], True, colour, 12), (right, False, TEXT, 12)))
+    cell = s.put(QUESTION, rich(*parts))
+    if f.why:
+        cell.comment = Comment(f.why, 'The evidence', width=420, height=34 + 17 * lines(f.why, 62))
+    answer = s.put(CHOICE, None, 'input', bold=True)
+    s.put('Name', None, 'free')
+    s.put('Note', None, 'free')
+    r = hidden.max_row
+    pick = DataValidation(
+        type='list',
+        formula1=f'engine!$E${r}:${get_column_letter(5 + len(options))}${r}',
+        allow_blank=True,
+        showErrorMessage=False,
+    )
+    s.ws.add_data_validation(pick)
+    pick.add(answer)
+
+    text = max(25 * lines(strip(str(arabic)), 38, 14.5), 16 * lines(left + options[0] + right, 42))
+    suggestions = 16 * (lines(ask, 43) + sum(lines(o, 42) for o in options) + 1) + (
+        16 * lines(before, 46) if before else 0
+    )
+    if crop:
+        text += place(s.ws, crop, s.row, 3, text + 6, 560) + 14
+    s.close(max(text, suggestions) + 10)
+
+
+def place(ws, file, row, column, down, width):
+    """puts a picture below the text of a cell -> its height in points"""
+    im = Picture(file)
+    f = min(1, width / im.width)
+    w, h = im.width * f, im.height * f
+    mark = AnchorMarker(col=column - 1, colOff=60000, row=row - 1, rowOff=int(down * 12700))
+    im.anchor = OneCellAnchor(_from=mark, ext=XDRPositiveSize2D(int(w * 9525), int(h * 9525)))
+    ws.add_image(im)
+    return h * 0.75
+
+
+def write_glossary(ws, hidden, book, where, title):
+    help_ = [
+        'These words are translated in the same way in the whole book.',
+        'If a word is right, do nothing. If not, write the better English in the yellow column, and it is changed everywhere.',
+    ]
+    columns = [('Arabic', 26), (WORD, 34), ('Used', 24), ('Explanation', 46), ('', 1.5)]
+    columns += [(CHANGE, 34), ('Name', 12), ('Note', 22)]
+    s = Sheet(ws, f'{title}: glossary', help_, columns)
+    first = s.row
+    B = [b for b in book.blocks() if b.ar and b.en]
+    for g in book.glossary():
+        form = re.compile(g['forms'] or re.escape(norm(g['ar'])))
+        H = [(b, len(form.findall(norm(b.ar)))) for b in B]
+        H = [(b, k) for b, k in H if k]
+        if not H:
             continue
-        if not v.isdigit() or int(v) not in Q: continue
-        q = Q[int(v)]; S = [same(s) for s in q[4:4 + int(q[3])]]; n += bool(a); a = a.removesuffix('.0')
-        if not a: a = '?' if note else '' if unfinished and who == 'the reader' else '1'
-        elif same(a) in S: a = str(S.index(same(a)) + 1)
-        elif same(a) in (same(UNSURE), '?'): a = '?'
-        if a: D.setdefault(q[2], []).append((who, a, note))
-    ws = wb[GLO] if GLO in wb.sheetnames else None; h, y = top(ws, 'Change it to') if ws else (None, None)
-    for row in ws.iter_rows(min_row=h + 1) if h else []:
-        a, who, note = cells(row, y); ar = val(row[0])
-        if ar and not ar.startswith(NEW) and (a or note) and same(a) != same(val(row[1])): W.append((ar, a, who or 'the reader', note)); n += 1
-    if 'Whole text' in wb.sheetnames:                      # sheets of the first version
-        ws = wb['Whole text']; h, y = top(ws, HEAD[1]); T = {same(r[4]): r[2] for r in reversed(E) if r[0] == 'text'}
-        for row in ws.iter_rows(min_row=h + 1) if h else []:
-            a, who, note = cells(row, y); k = T.get(same(str(row[2].value or '')[:200]))
-            if k and (a or note): C.setdefault(k, []).append((who or 'the reader', a, note)); n += 1
-    return D, C, W, X, n
+        times = sum(k for _, k in H)
+        at = where.get(H[0][0].id, H[0][0].page) if where else H[0][0].page
+        used = f'{times} times, from page {at}' if times > 1 else f'once, on page {at}'
+        s.put('Arabic', g['ar'], 'ar', middle=True)
+        s.put(WORD, g['en'], bold=True, middle=True)
+        s.put('Used', used, quiet=True, middle=True)
+        s.put('Explanation', g.get('note') or None, quiet=True, middle=True)
+        s.put(CHANGE, None, 'input', bold=True, middle=True)
+        s.put('Name', None, 'free', middle=True)
+        s.put('Note', None, 'free', middle=True)
+        hidden.append(['word', s.row, g['ar'], 0, g['en']])
+        tall = max(25 * lines(g['ar'], 25, 14.5), 16 * lines(g['en'], 31), 16 * lines(g.get('note') or '', 43))
+        s.close(max(30, tall + 12))
+    s.colours(CHANGE, first, s.row - 1)
+    s.band(NEW, 'that should always be translated in the same way: write the Arabic and the English.', ACCENT)
+    s.air()
+    for _ in range(8):
+        s.put('Arabic', None, 'free', middle=True).font = Font(name=ARABIC, size=16)
+        s.put(CHANGE, None, 'input', middle=True)
+        for name in ('Name', 'Note'):
+            s.put(name, None, 'free', middle=True)
+        s.close(30)
+
+
+# ---------------------------------------------------------------- reading
+def about(path):
+    """-> name of the book and the packed book, or None if this is not one of our sheets"""
+    try:
+        wb = load_workbook(path, read_only=True, data_only=True)
+    except Exception:
+        return None
+    if 'engine' not in wb.sheetnames or 'book' not in wb.sheetnames:
+        return None
+    name = next(wb['engine'].iter_rows(min_row=1, max_row=1, values_only=True))[1]
+    code = ''.join(str(r[0]) for r in wb['book'].iter_rows(values_only=True) if r and r[0])
+    return str(name), base64.b64decode(code)
+
+
+def value(cell):
+    text = re.sub(r'\s+', ' ', str(cell.value if cell.value is not None else '')).strip()
+    return text.removesuffix('.0') if re.fullmatch(r'\d+\.0', text) else text
+
+
+def table(wb, names, title):
+    """the rows under the head row that holds this title -> [{head: text of the cell}]. Older sheets had other heads"""
+    old = {'The sentence in the book now': 'now', NOW: 'now', 'Note of the reviewer': 'Note'}
+    old |= {'PDF page': 'page', 'Arabic page': 'page', 'Page': 'page'}
+    ws = next((wb[n] for n in names if n in wb.sheetnames), None)
+    if ws is None:
+        return []
+    head = None
+    out = []
+    for row in ws.iter_rows():
+        if head is None:
+            if any(c.value == title for c in row):
+                head = {j: old.get(value(c), value(c)) for j, c in enumerate(row) if c.value}
+            continue
+        out.append({name: value(row[j]) for j, name in head.items() if j < len(row)})
+    return out
+
+
+def read(path, unfinished=False):
+    """what people filled in ->
+    decisions {key: [(who, answer, note)]}, corrections of whole passages (sheets of the first version),
+    words [(Arabic, English, who, note)], anything else [(page, words now, words wanted, who, note)], number of cells"""
+    wb = load_workbook(path, data_only=True)
+    known = [list(r) for r in wb['engine'].iter_rows(min_row=2, values_only=True)]
+    Q = {int(r[1]): r for r in known if r[0] == 'choice'}
+    decisions, corrections, words, other, count = {}, {}, [], [], 0
+
+    rest = False
+    for row in table(wb, (DECISIONS, 'Choices'), CHOICE):
+        no, choice, name, note = (row.get(k, '') for k in ('No.', CHOICE, 'Name', 'Note'))
+        who = name or 'the reader'
+        rest = rest or no.startswith(ELSE)
+        if rest:
+            if not no and (row.get('now') or choice or note):
+                other.append((row.get('page', ''), row.get('now', ''), choice, who, note))
+                count += 1
+            continue
+        if not no.isdigit() or int(no) not in Q:
+            continue
+        q = Q[int(no)]
+        count += bool(choice)
+        if not choice:
+            answer = '?' if note else '' if unfinished and not name else '1'
+        else:
+            answer = understand(choice, q[4 : 4 + int(q[3])])
+            if answer == '?' and not note and same(choice) != same(UNSURE):
+                note = choice
+        if answer:
+            decisions.setdefault(q[2], []).append((who, answer, note))
+
+    for row in table(wb, (GLOSSARY,), CHANGE):
+        ar, new, name, note = (row.get(k, '') for k in ('Arabic', CHANGE, 'Name', 'Note'))
+        if ar and not ar.startswith(NEW) and (new or note) and same(new) != same(row.get(WORD, '')):
+            words.append((ar, new, name or 'the reader', note))
+            count += 1
+
+    T = {same(r[4]): r[2] for r in reversed(known) if r[0] == 'text'}
+    for row in table(wb, ('Whole text',), 'Better English, only if needed'):
+        new, name, note = (row.get(k, '') for k in ('Better English, only if needed', 'Name', 'Note'))
+        key = T.get(same(row.get('English', '')[:200]))
+        if key and (new or note):
+            corrections.setdefault(key, []).append((name or 'the reader', new, note))
+            count += 1
+    return decisions, corrections, words, other, count
