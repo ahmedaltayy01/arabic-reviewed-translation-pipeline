@@ -189,7 +189,7 @@ class Pdf:
         self.fit.learn([('Gen', e) for _, e, _ in rows])
         L = ''.join(f'<a class="l{l}" href="#b{i}">{self.entry(l, e)}</a>' for l, e, i in rows)
         c = self.b.cfg.get('contents', {})
-        return f'<section class="c"><div class="sn">{esc(c.get("en", "Contents"))}</div><header class="ch plain" style="margin:4mm 0 5mm"><div class="cha" lang="ar">{c.get("ar", "الْفِهْرِس")}</div><h1>{esc(c.get("en", "Contents"))}</h1></header><div class="toc">{L}</div></section>'
+        return f'<section class="c"><div class="sn">{esc(c.get("en", "Contents"))}</div><header class="ch plain" style="margin:4mm 0 5mm">{self.arabic("cha", c.get("ar", "الْفِهْرِس"), 118, (24, 21, 18))}<h1 style="margin-top:3mm">{esc(c.get("en", "Contents"))}</h1></header><div class="toc">{L}</div></section>'
 
     def art(self, name):
         """an ornament as the address of a picture. Each is drawn once"""
