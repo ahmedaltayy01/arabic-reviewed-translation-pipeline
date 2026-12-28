@@ -1,0 +1,80 @@
+
+@font-face{font-family:Hafs;src:url(@FONTS@/Hafs.ttf)}
+@font-face{font-family:Sch;src:url(@FONTS@/ScheherazadeNew_400Regular.ttf)}
+@font-face{font-family:Sch;font-weight:bold;src:url(@FONTS@/ScheherazadeNew_700Bold.ttf)}
+@font-face{font-family:Gen;src:url(@FONTS@/GentiumBookPlus_400Regular.ttf)}
+@font-face{font-family:Gen;font-style:italic;src:url(@FONTS@/GentiumBookPlus_400Regular_Italic.ttf)}
+@font-face{font-family:Gen;font-weight:bold;src:url(@FONTS@/GentiumBookPlus_700Bold.ttf)}
+@font-face{font-family:Gen;font-weight:bold;font-style:italic;src:url(@FONTS@/GentiumBookPlus_700Bold_Italic.ttf)}
+@page{size:170mm 240mm;margin:31mm 22mm 19mm 22mm}
+@page body:left{@top-center{content:element(hdL);width:126mm;vertical-align:bottom}}
+@page body:right{@top-center{content:element(hdR);width:126mm;vertical-align:bottom}}
+@page front{margin:14mm}
+.hdL{position:running(hdL)} .hdR{position:running(hdR)}
+.hdL,.hdR{width:126mm;height:13.5mm;position:running(x);font-family:Gen}
+.hdL{position:running(hdL)} .hdR{position:running(hdR)}
+.t{font-size:9.6pt;font-weight:bold;color:@M@;height:5.6mm;line-height:5.6mm}
+.hdL .t{text-align:right}.hdR .t{text-align:left}
+.hdL .t::before{content:"@TITLE@"} .hdR .t::before{content:string(chap)}
+.rl{height:.55mm;border-top:.55pt solid @K@;border-bottom:.55pt solid @M@}
+.nb{width:12.5mm;border:.6pt solid @M@;border-radius:1.9mm;background:#fff;padding:.45mm;margin-top:-3.9mm}
+.hdL .nb{margin-left:5mm}.hdR .nb{margin-left:108mm}
+.ni{border:.6pt solid @K@;border-radius:1.5mm;text-align:center;font-size:10pt;font-weight:bold;color:@M@;height:5mm;line-height:5mm}
+.ni::before{content:counter(page)}
+html{font-family:Gen;font-size:11.4pt;line-height:1.5;color:#141414;hyphens:auto;hyphenate-limit-chars:8 4 4;hyphenate-limit-zone:4mm}
+body{margin:0} p{margin:0}
+section.c{page:body;break-before:page} section.c.first{break-before:right}
+.sn{string-set:chap content();height:0;overflow:hidden;font-size:1pt;line-height:0;color:#fff}
+.b{text-indent:7mm;text-align:justify;margin:0 0 2mm;orphans:2;widows:2}
+.kn{break-after:avoid}
+.lm{color:@M@} .lb{color:#000}
+.sal{font-family:Sch;font-size:14pt;line-height:0;hyphens:none}
+.ref{font-size:9pt;white-space:nowrap}
+.ar{direction:rtl;hyphens:none;font-family:Sch;font-size:15.6pt;line-height:1.5;text-align:justify;text-align-last:center;break-after:avoid;margin:.6mm 0 .4mm}
+.q{font-family:Hafs,Sch;font-weight:normal;font-size:1.06em}
+.ay{font-size:16.2pt;line-height:1.62;orphans:2;widows:2}
+.hd{font-weight:bold;break-inside:avoid}
+.tr{text-align:justify;text-align-last:center;margin:0 4mm 3mm;orphans:2;widows:2}
+.nw{white-space:nowrap}
+.sy{text-align-last:auto;margin-left:6mm;margin-right:6mm}
+.ar.sy{orphans:2;widows:2;text-align-last:right} .ar.sy.long{break-inside:auto;orphans:2;widows:2}
+.ar.sy.ct,.tr.sy.ct{text-align-last:center}
+.tr.sy{text-align-last:left}
+.mw{font-weight:bold;margin:1mm 0 .5mm;break-after:avoid}.dot{color:@M@;font-size:8pt;vertical-align:1pt}
+.mt{font-weight:bold} .ar.mt{text-align-last:right;font-size:15.8pt;break-inside:avoid} .en.mt{text-align:justify;margin:0 0 3.4mm}
+.ch{text-align:center;break-inside:avoid;break-after:avoid;margin-bottom:5mm}
+.fr{display:block;width:126mm;height:35mm;margin-top:-1mm}
+.cht{margin-top:-21.4mm}
+.cha{font-family:Sch;font-weight:bold;font-size:22pt;line-height:1.35;color:@M@;direction:rtl}
+.plain{margin:22mm 0 9mm}.plain .cha{font-size:27pt}
+h1{font-size:16.5pt;line-height:1.25;color:@M@;margin:.5mm 0 0;hyphens:none}
+.chs{font-size:12.2pt;font-weight:bold;margin-top:1mm}
+.sec{border:4.4mm solid transparent;border-image:url("@BOX@") 10 stretch;text-align:center;margin:5mm 0 4mm;padding:0 2mm;break-inside:avoid;break-after:avoid}
+.sa{font-family:Sch;font-weight:bold;font-size:17.5pt;line-height:1.35;color:@M@;direction:rtl;margin-top:-.4mm}
+h2{font-size:13.6pt;line-height:1.25;color:@M@;margin:0 0 .2mm;hyphens:none}
+.it{display:flex;justify-content:space-between;align-items:baseline;break-after:avoid;break-inside:avoid;margin:4.6mm 0 1.4mm;color:@M@}
+h3{font-size:12.6pt;margin:0;hyphens:none}
+.ia{font-family:Sch;font-weight:bold;font-size:16.5pt;line-height:1.1;direction:rtl;white-space:nowrap}
+.end{text-align:center;margin:8mm 0 0;break-before:avoid}.end img{width:44mm}
+.date{text-align:right;margin:5mm 0 0}
+.front{page:front;height:212mm;position:relative;break-after:page}
+.band{position:absolute;left:0;top:0;width:26mm;height:212mm}
+.vline{position:absolute;left:29.5mm;top:0;height:212mm;width:1.4mm;border-left:1.6pt solid @K@;border-right:.6pt solid @K@}
+.vt{position:absolute;left:-23mm;top:96.5mm;width:72mm;height:19mm;line-height:19mm;text-align:center;transform:rotate(-90deg);font-family:Sch;font-weight:bold;font-size:29pt;color:@K@;direction:rtl}
+.tp{position:absolute;left:36mm;width:106mm;top:0;height:212mm;text-align:center;hyphens:none}
+.tp div{position:absolute;left:0;width:106mm}
+.A{font-family:Sch;direction:rtl;font-weight:bold}
+.bas{position:absolute;top:66mm;left:0;width:142mm;text-align:center;font-family:Hafs;font-size:33pt;direction:rtl}
+.imp{position:absolute;bottom:4mm;left:20mm;width:102mm;text-align:center;font-size:10.4pt;line-height:1.55}
+
+.fnt{float:footnote;font-size:9.6pt;line-height:1.4;text-align:justify;text-indent:0;font-weight:normal;color:#141414}
+.fnt::footnote-call{content:"(" counter(footnote) ")";font-size:7.4pt;vertical-align:super;line-height:0;color:@M@;font-weight:bold}
+.fnt::footnote-marker{content:"(" counter(footnote) ") ";color:@M@;font-weight:bold}
+.fnt .ar{display:block;font-size:13pt;line-height:1.5;text-align:right;text-align-last:right;margin:0 0 .4mm}
+@page body{@footnote{border-top:.5pt solid @K@;padding-top:1.4mm;margin-top:3mm}}
+.toc a{display:block;color:inherit;text-decoration:none;break-inside:avoid;margin:0 0 .7mm;line-height:1.36;hyphens:none}
+.toc a::after{content:leader(" . ") " " target-counter(attr(href),page)}
+.toc .l0{font-weight:bold;color:@M@;margin-top:2.4mm;break-after:avoid}.toc .l1{padding-left:5mm;font-size:10.1pt}.toc .l2{padding-left:10mm;font-size:10.1pt}
+.rub{font-weight:bold}
+
+.quA{background:#FFE58A}.quB{background:#D3E9FA}.qn{font-family:Gen,serif;font-size:8.5pt;font-weight:bold;font-style:normal;color:#fff;background:#B3261E;border-radius:2.2mm;padding:0 1.1mm;margin-right:.7mm;position:relative;top:-.9mm}.quB .qn{background:#1F5F99}

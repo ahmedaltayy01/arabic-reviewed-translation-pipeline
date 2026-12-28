@@ -1,0 +1,17 @@
+﻿ar,forms,en,also,note
+الشرك,(?:^| )(?:و|ف|ب|ل|ك|ال|بال|وال|فال|لل)*شرك(?:ا|ه|هم)?(?= |$),shirk,associating partners|partner,Left in Arabic.
+مشرك / مشركون,مشرك(?:ون|ين|ا|و)?(?= |$),polytheist,polytheists|shirk|associate,
+كفر / كافر,(?:^| )(?:و|ف|ب|ل|ك|ال|بال|وال|فال|لل|كال)*(?:كفر|كافر|كفار|كفره|كافرون|كافرين|كفرهم|كفريه)(?= |$),disbelief / disbeliever,disbeliev|disbelief|reject|heathen,"""Kufr"" is not left in Arabic."
+التوحيد,توحيد,tawḥīd,tawḥīd|creed|single out,
+الشريعة,شريع,the Sharia,Sharia|law|Laws|legislat,
+الحاكم,(?:^| )(?:ال|وال)حاكم(?= |$)|الحكام|حكاما,the ruler,ruler|Ḥākim,The one who rules. Al-Ḥākim is also the name of a scholar of hadith.
+الطاغوت,طاغوت|طواغيت,ṭāghūt,ṭāghūt|ṭawāghīt,Left in Arabic.
+الرياء,(?:^| )(?:و|ف|ب|ل|ال|بال|وال|لل)*ريا(?= |$),showing off (riyāʾ),showing off|Showing off|riyāʾ,
+السحر,(?:^| )(?:و|ف|ب|ل|ال|بال|وال|فال|لل)*سحر(?:ه|هم|ا)?(?= |$),magic (siḥr),magic|Magic|siḥr|saḥar|saḥr|Siḥr|bewitch,
+الشفاعة,شفاع,intercession,interce,
+الدعاء,(?:^| )(?:و|ف|ب|ل|ال|بال|وال|فال|لل)*دعا(?= |$),supplication,supplicat|call|prays,
+العبادة,(?:^| )(?:و|ف|ب|ل|ال|بال|وال|لل)*عباد(?:ه|ات)(?= |$),worship,worship,
+إجماع,اجماع|اجمع(?:وا)?(?= |$),consensus,consensus|agree,
+الردة / المرتد,(?:^| )(?:و|ف|ب|ال|وال|لل)*(?:رده|مرتد(?:ا|ين)?)(?= |$),apostasy / apostate,aposta,
+النفاق / المنافق,نفاق|منافق,hypocrisy / hypocrite,hypocri,
+السلف,(?:^| )(?:ال|وال|و)*سلف(?= |$),the salaf,salaf|earlier generations,

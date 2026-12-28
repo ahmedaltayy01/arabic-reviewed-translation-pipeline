@@ -1,0 +1,30 @@
+# The settings of one book. Change the words between the quotation marks only.
+[title]
+en = "Two Hadiths from the Forty"
+en_lines = ["Two Hadiths", "from the Forty"]            # the same, as it is broken into lines on the title page
+ar_1 = "الْأَرْبَعُونَ"                        # first line of the Arabic title (large)
+ar_2 = "حَدِيثَانِ لِلتَّجْرِبَةِ"                                  # second line of the Arabic title (smaller), or empty
+note = []                                  # small lines under the title, for example ["*A commentary on* ..."]
+about = "Two hadiths from the collection of forty by al-Nawawī, who died in 676 AH."                                 # two or three sentences on the subject and the author. They help the translator
+
+[people]
+author = "Yaḥyā ibn Sharaf al-Nawawī"
+author_ar = "يَحْيَى بْنِ شَرَفٍ النَّوَوِيِّ"
+
+[edition]
+state = "Example"
+source = ["A small example that comes with the engine", "The scan was made by machine for practice"]
+
+[scan]
+file = "scan/print.pdf"                    # a PDF, or a folder of photographs in the right order: "scan/pages"
+first_page = 1                             # first printed page to translate
+last_page = 2                              # last printed page to translate
+offset = 0                                 # page of the PDF = printed page + this number
+no_text = []                               # printed pages with nothing on them, for example [2, 4]
+language = "ara"
+text_layer = false                         # true if the PDF holds real text and is not only pictures
+running_head = "الأربعون النووية"                          # the line that stands at the top of every page
+
+[design]
+colour = "#A8258F"
+title_size = 50

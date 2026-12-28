@@ -1,0 +1,11 @@
+{
+  "name": "arabic-reviewed-translation",
+  "owner": { "name": "Ahmed" },
+  "plugins": [
+    {
+      "name": "arabic-reviewed-translation",
+      "source": "./",
+      "description": "Translates Arabic books and scans into English, with a working PDF and an Excel of word choices that people review together."
+    }
+  ]
+}

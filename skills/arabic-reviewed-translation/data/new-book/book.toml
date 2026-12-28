@@ -1,0 +1,30 @@
+# The settings of one book. Change the words between the quotation marks only.
+[title]
+en = ""                       # on one line
+en_lines = []            # the same, as it is broken into lines on the title page
+ar_1 = ""                        # first line of the Arabic title (large)
+ar_2 = ""                                  # second line of the Arabic title (smaller), or empty
+note = []                                  # small lines under the title, for example ["*A commentary on* ..."]
+about = ""                                 # two or three sentences on the subject and the author. They help the translator
+
+[people]
+author = ""
+author_ar = ""
+
+[edition]
+state = "English translation"
+source = []                                # publisher, city, year of the Arabic, for example ["Translated from the edition of ...", "Riyadh, 1440"]
+
+[scan]
+file = "scan/print.pdf"                    # a PDF, or a folder of photographs in the right order: "scan/pages"
+first_page = 1                             # first printed page to translate
+last_page = 10                             # last printed page to translate
+offset = 0                                 # leave it at 0: a page number here is the page of the uploaded file
+no_text = []                               # printed pages with nothing on them, for example [2, 4]
+language = "ara"
+text_layer = false                         # true if the PDF holds real text and is not only pictures
+running_head = ""                          # the line that stands at the top of every page
+
+[design]
+colour = "#A8258F"
+title_size = 58

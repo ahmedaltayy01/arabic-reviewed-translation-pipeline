@@ -1,0 +1,14 @@
+# Parts made by others
+
+| Part | Source | Terms |
+|---|---|---|
+| `data/quran.json`, `data/surah_names.json` | quran-json 3.1.2 | CC BY 4.0, name the source |
+| `fonts/GentiumBookPlus...` | SIL International | SIL Open Font License 1.1, text in `fonts` |
+| `fonts/ScheherazadeNew...` | SIL International | SIL Open Font License 1.1, text in `fonts` |
+| `fonts/Hafs.ttf` | King Fahd Glorious Qurʾān Printing Complex, Madinah | see the terms of the Complex. The font may not be altered or sold |
+| `data/tessdata/ara.traineddata` | Tesseract OCR, github.com/tesseract-ocr | Apache License 2.0, text beside it |
+| `data/words.txt` | a list of common words, counted in books of the OpenITI corpus, github.com/OpenITI | see the next line |
+| works in `sources.csv` | OpenITI corpus, github.com/OpenITI | CC BY-NC-SA 4.0. They are downloaded when needed and are not part of this zip |
+| Tesseract, Poppler, WeasyPrint, LibreOffice, python-docx, openpyxl, Pillow, OpenCV | their own projects | open source, not part of this zip |
+
+`example` uses two hadiths from the Forty of al-Nawawī (died 676 AH). The "scan" was made by machine for practice.

@@ -1,0 +1,270 @@
+"""The Word file: the working copy, with the questions as comments and the glossary at the end."""
+import copy, io, os, re, uuid, zipfile
+from docx import Document
+from docx.enum.section import WD_SECTION
+from docx.enum.text import WD_ALIGN_PARAGRAPH as A, WD_LINE_SPACING as LS
+from docx.oxml import OxmlElement as OE, parse_xml
+from docx.oxml.ns import nsdecls, qn
+from docx.shared import Emu, Mm, Pt, RGBColor
+from .arabic import strip
+from .book import clean
+from .pdf import contents
+HERE = os.path.dirname(os.path.abspath(__file__)); FONTS = os.path.join(HERE, '..', 'fonts')
+EN, AR, QF = 'Gentium Book Plus', 'Scheherazade New', 'KFGQPC Uthmanic Script HAFS'
+W = 126
+def dxa(mm): return round(mm * 56.693)
+
+class Word:
+    def __init__(self, book, quran, names, levels='AB', pages=None):
+        self.b, self.q, self.names, self.levels, self.pages = book, quran, names, levels, pages or {}
+        self.M = book.cfg['design'].get('colour', '#A8258F').lstrip('#'); self.K = '1A1A1A'
+        self.notes = {b.f['id']: b for b in book.blocks() if b.type == 'footnote'}; self.used_notes = []; self.bm = 0; self.ncom = 0; self.lost = []
+    # ---------------------------------------------------------------- runs
+    def run(self, p, text, font=EN, size=11.5, bold=False, italic=False, color=None, rtl=False):
+        r = p.add_run(text); rp = r._r.get_or_add_rPr(); f = OE('w:rFonts')
+        for k in ('ascii', 'hAnsi', 'cs'): f.set(qn('w:' + k), font)
+        rp.insert(0, f)
+        def add(tag, **a):
+            e = OE('w:' + tag)
+            for k, v in a.items(): e.set(qn('w:' + k), str(v))
+            rp.append(e)
+        if bold: add('b'); add('bCs')
+        if italic: add('i')
+        if color: add('color', val=color)
+        add('sz', val=round(size * 2)); add('szCs', val=round(size * 2))
+        if rtl: add('rtl')
+        return r
+    def segs(self, t, **base):
+        """English with marks -> [(text, format)]"""
+        out = []; st = dict(base)
+        for tok in re.split(r'(\*\*|\^\^|\*|\[\[.*?\]\]|\{\{fn:\w+\}\}|\s?ﷺ)', t):
+            if not tok: continue
+            if tok == '**': st['bold'] = not st.get('bold') if not base.get('bold') else True
+            elif tok == '^^':
+                on = st.get('color') == self.M and not base.get('color'); st['bold'] = base.get('bold', False) if on else True; st['color'] = base.get('color') if on else self.M
+            elif tok == '*': st['italic'] = not st.get('italic', False)
+            elif tok.startswith('[['): out.append(('[' + tok[2:-2].replace('-', '\u2011').replace(' ', '\u00a0') + ']', {'size': 9}))
+            elif tok.startswith('{{fn:'): out.append((tok[5:-2], {'fn': 1}))
+            elif 'ﷺ' in tok: out.append((' ﷺ', {'font': AR, 'size': 14}))
+            else: out.append((tok, dict(st)))
+        return out
+    def en(self, p, t, flags=(), **base):
+        S = self.segs(t, **base); plain = ''.join('' if 'fn' in f else x for x, f in S); cuts = set(); anchors = []
+        for fl in flags:
+            u = clean(fl.used); i = plain.find(u)
+            if i < 0: i = re.sub(r'\s+ﷺ', ' ﷺ', plain).find(re.sub(r'\s+ﷺ', ' ﷺ', u))
+            if i < 0: self.lost.append((fl.used, plain[:60])); continue
+            anchors.append((i, i + len(u), fl)); cuts |= {i, i + len(u)}
+        runs = []; pos = 0
+        for x, f in S:
+            if 'fn' in f:
+                r = p.add_run(); rp = r._r.get_or_add_rPr(); v = OE('w:vertAlign'); v.set(qn('w:val'), 'superscript'); rp.append(v)
+                self.used_notes.append(x); e = OE('w:footnoteReference'); e.set(qn('w:id'), str(len(self.used_notes))); r._r.append(e); continue
+            c = sorted(k - pos for k in cuts if pos < k < pos + len(x)); a = 0
+            for k in c + [len(x)]: runs.append((pos + a, pos + k, self.run(p, x[a:k], **f))); a = k
+            pos += len(x)
+        for i, j, fl in anchors:
+            rs = [r for a, b, r in runs if a >= i and b <= j]
+            if rs: self.comment(rs, fl)
+        return p
+    def comment(self, rs, fl):
+        c = self.doc.add_comment(runs=[rs[0], rs[-1]], text='', author='Translator', initials='TR'); self.ncom += 1
+        lab = {'A': 'Please decide.', 'B': 'A second look.', 'C': 'For the record.', 'D': 'Decided.'}[fl.level]; L = [f'{lab} {fl.ask}' if fl.ask else lab, f'Arabic: {fl.ar}', f'Used here: {clean(fl.used)}'] + ([f'Or: {clean(fl.alt.split("=>")[0])}'] if fl.alt else []) + ([f'Evidence: {fl.why}'] if fl.why else [])
+        for k, line in enumerate(L):
+            p = c.paragraphs[0] if k == 0 else c.add_paragraph()
+            for part in re.split(r'([\u0600-\u06FF][\u0600-\u06FF\s]*[\u0600-\u06FF])', line):
+                if part: self.run(p, part, AR if re.search('[\u0600-\u06FF]', part) else EN, 12 if re.search('[\u0600-\u06FF]', part) else 10, bold=k == 0, rtl=bool(re.search('[\u0600-\u06FF]', part)))
+    def verse(self, p, ref, typed, size):
+        self.run(p, '﴿', AR, size, rtl=True); self.run(p, re.sub(r' (?=[٠-٩]+$)', '\u00a0', self.q.uthmani(ref, typed)), QF, size, rtl=True); self.run(p, '﴾', AR, size, rtl=True)
+    def ar(self, p, t, size=15.5, bold=False, color=None):
+        for part in re.split(r'(﴿[^﴾]*﴾)', t):
+            m = re.match(r'﴿(?:([\d:\-]+)\|)?([^﴾]*)﴾', part)
+            if m:
+                ref = m[1]
+                if not ref: h = self.q.find(m[2]); ref = f'{h[0][0]}:{h[0][1]}'
+                self.verse(p, ref, m[2], size + .5)
+            elif part: self.run(p, part, AR, size, bold=bold, color=color, rtl=True)
+    # ---------------------------------------------------------------- paragraphs
+    def p(self, align=A.JUSTIFY, before=0, after=0, line=None, exact=True, first=0, ind=0, keep=False, bidi=False, style=None):
+        q = (self.box or self.doc).add_paragraph(style=style); f = q.paragraph_format; f.alignment = align; f.space_before = Pt(before); f.space_after = Pt(after); f.widow_control = True
+        if line: f.line_spacing_rule = LS.EXACTLY if exact else LS.MULTIPLE; f.line_spacing = Pt(line) if exact else line
+        if first: f.first_line_indent = Mm(first)
+        if ind: f.left_indent = f.right_indent = Mm(ind)
+        if keep: f.keep_with_next = True
+        if bidi: q._p.get_or_add_pPr().insert_element_before(OE('w:bidi'), 'w:adjustRightInd', 'w:snapToGrid', 'w:spacing', 'w:ind', 'w:contextualSpacing', 'w:mirrorIndents', 'w:suppressOverlap', 'w:jc', 'w:textDirection', 'w:textAlignment', 'w:outlineLvl', 'w:divId', 'w:rPr', 'w:sectPr')
+        return q
+    def border(self, p, sides, style='single', size=24, color=None, space=5):
+        b = OE('w:pBdr')
+        for s in ('top', 'left', 'bottom', 'right'):
+            if s in sides:
+                e = OE('w:' + s)
+                for k, v in (('val', style), ('sz', size), ('space', space), ('color', color or self.K)): e.set(qn('w:' + k), str(v))
+                b.append(e)
+        p._p.get_or_add_pPr().insert_element_before(b, 'w:shd', 'w:tabs', 'w:suppressAutoHyphens', 'w:kinsoku', 'w:wordWrap', 'w:overflowPunct', 'w:topLinePunct', 'w:autoSpaceDE', 'w:autoSpaceDN', 'w:bidi', 'w:adjustRightInd', 'w:snapToGrid', 'w:spacing', 'w:ind', 'w:contextualSpacing', 'w:mirrorIndents', 'w:suppressOverlap', 'w:jc', 'w:outlineLvl', 'w:rPr')
+    def mark(self, p, name):
+        self.bm += 1; s = OE('w:bookmarkStart'); s.set(qn('w:id'), str(self.bm)); s.set(qn('w:name'), name); e = OE('w:bookmarkEnd'); e.set(qn('w:id'), str(self.bm))
+        ppr = p._p.pPr; ppr.addnext(s) if ppr is not None else p._p.insert(0, s); s.addnext(e)
+    def pic(self, name, w, before=0, after=0, keep=False):
+        from PIL import Image
+        im = Image.open(os.path.join(HERE, name)).convert('RGBA')
+        if self.M.upper() != 'A8258F':
+            px = im.load(); c = tuple(int(self.M[i:i + 2], 16) for i in (0, 2, 4))
+            for y in range(im.size[1]):
+                for x in range(im.size[0]):
+                    r, g, b, a = px[x, y]
+                    if a and max(r, g, b) - min(r, g, b) > 40: px[x, y] = (*c, a)
+        s = io.BytesIO(); im.save(s, 'PNG'); s.seek(0); q = self.p(A.CENTER, before, after, keep=keep); q.add_run().add_picture(s, width=Mm(w)); return q
+    # ---------------------------------------------------------------- blocks
+    def block(self, b):
+        a = b.show or b.ar; t = b.type; e = b.en; fl = [x for x in b.flags if x.level in self.levels]; first = None
+        def arab(center=False, bold=False, before=3, ind=0, after=1.5):
+            q = self.p(A.CENTER if center else A.LEFT, before, after, 26, ind=ind, keep=True, bidi=True); return q
+        def eng(center=False, ind=0, after=8, **k): q = self.p(A.CENTER if center else A.JUSTIFY, 0, after, 16.6, ind=ind); self.en(q, e, fl, **k); return q
+        if t == 'body': first = self.p(first=7, after=5.5, line=16.6, keep=e.rstrip().endswith(':')); self.en(first, e, fl)
+        elif t == 'ayah':
+            ref = b.q or self.auto(a); first = arab(True, before=4.5); self.verse(first, ref, a, 16); q = eng(True, 4); self.run(q, ' [' + self.q.label(ref, self.names).replace('-', '\u2011').replace(' ', '\u00a0') + ']', size=9)
+        elif t == 'matn':
+            first = self.p(A.LEFT, 3, 1.5, keep=True)
+            if b.who: self.run(first, '● ', size=8, color=self.M); self.en(first, b.who, [x for x in fl if clean(x.used) in clean(b.who)], bold=True); fl = [x for x in fl if clean(x.used) not in clean(b.who)]
+            q = arab(); self.ar(q, a, bold=True); eng(bold=True)
+        elif t == 'hadith': first = arab(True); self.ar(first, a, bold=True); eng(True, 4)
+        elif t == 'saying': c = len(strip(a)) < 75; first = arab(c, ind=6); self.ar(first, a); eng(c, 6)
+        elif t == 'chapter':
+            if b.plain:
+                first = self.p(A.CENTER, 45, 0, keep=True, bidi=True); self.ar(first, a, 27, True, self.M); q = self.p(A.CENTER, 0, 21, keep=True, style='Heading 1'); self.en(q, e, fl, size=16.5, bold=True, color=self.M)
+            else:
+                first = self.pic('strip.png', W - 1, 0, 6, True); H = ('top', 'left', 'right')
+                q = self.p(A.CENTER, 0, 0, 1.1, False, ind=1.8, keep=True, bidi=True); self.border(q, H); self.ar(q, a, 22, True, self.M)
+                q = self.p(A.CENTER, 0, 0 if b.sub else 13, ind=1.8, keep=True, style='Heading 1'); self.border(q, H); self.en(q, e, [] if b.sub else fl, size=16.5, bold=True, color=self.M)
+                if b.sub: q = self.p(A.CENTER, 0, 13, ind=1.8, keep=True); self.border(q, H); self.en(q, b.sub, [x for x in fl if clean(x.used) in clean(b.sub)], size=12, bold=True)
+        elif t == 'section':
+            first = self.p(A.CENTER, 14, 0, 1.05, False, ind=1.8, keep=True, bidi=True); S = ('top', 'left', 'right', 'bottom'); self.border(first, S, 'double', 6, self.M, 4); self.ar(first, a, 17.5, True, self.M)
+            q = self.p(A.CENTER, 0, 12, ind=1.8, keep=True, style='Heading 2'); self.border(q, S, 'double', 6, self.M, 4); self.en(q, e, fl, size=13.5, bold=True, color=self.M)
+        elif t == 'item':
+            first = self.p(A.LEFT, 11, 0, 1, False, keep=True, bidi=True); self.ar(first, a, 16.5, True, self.M); q = self.p(A.LEFT, 0, 4, keep=True, style='Heading 3'); self.en(q, e, fl, size=12.5, bold=True, color=self.M)
+        elif t == 'ornament': self.pic('end.png', 44, 15)
+        elif t == 'date': q = self.p(A.RIGHT, 14); self.en(q, e)
+        if first is not None and b.id in self.targets: self.mark(first, 'b' + b.id.replace('.', '_'))
+    def auto(self, a):
+        h = [self.q.find(x.strip()) for x in a.split('*')]; return f'{h[0][0][0]}:{h[0][0][1]}' + (f'-{h[-1][0][1]}' if len(h) > 1 else '')
+    # ---------------------------------------------------------------- pages
+    def header(self, sec, title, odd):
+        h = sec.header if odd else sec.even_page_header; h.is_linked_to_previous = False; n, e = 12.5, 5; w = W - n - e
+        widths = [w, n, e] if odd else [e, n, w]; t = h.add_table(2, 3, Mm(W)); t.autofit = False; tp = t._tbl.tblPr
+        for x in tp.findall(qn('w:tblStyle')): tp.remove(x)
+        look = tp.find(qn('w:tblLook')); put = look.addprevious if look is not None else tp.append
+        put(parse_xml(f'<w:tblCellMar {nsdecls("w")}><w:left w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar>'))
+        for r, ht in zip(t.rows, (250, 150)):
+            trp = r._tr.get_or_add_trPr(); x = OE('w:trHeight'); x.set(qn('w:val'), str(ht)); x.set(qn('w:hRule'), 'exact'); trp.append(x)
+        for j, wd in enumerate(widths):
+            t.columns[j].width = Mm(wd)
+            for i in (0, 1):
+                c = t.cell(i, j); c.width = Mm(wd); tc = c._tc.get_or_add_tcPr(); box = j == 1
+                if box: v = OE('w:vMerge'); v.set(qn('w:val'), 'restart' if i == 0 else 'continue'); tc.append(v)
+                bd = OE('w:tcBorders')
+                for s in ('top', 'left', 'bottom', 'right'):
+                    if box or (s == 'bottom' and i == 0):
+                        z = OE('w:' + s)
+                        for k, val in (('val', 'double'), ('sz', 4), ('space', 0), ('color', self.M)): z.set(qn('w:' + k), str(val))
+                        bd.append(z)
+                if len(bd): tc.append(bd)
+                va = OE('w:vAlign'); va.set(qn('w:val'), 'center' if box else 'bottom'); tc.append(va)
+                p = c.paragraphs[0]; f = p.paragraph_format; f.space_before = f.space_after = Pt(0); f.line_spacing_rule = LS.EXACTLY; f.line_spacing = Pt(11)
+                if box and i == 0:
+                    p.alignment = A.CENTER; r = self.run(p, '', size=10, bold=True, color=self.M)
+                    for ty, tx in (('begin', None), (None, 'PAGE'), ('end', None)):
+                        if ty: x = OE('w:fldChar'); x.set(qn('w:fldCharType'), ty)
+                        else: x = OE('w:instrText'); x.text = tx
+                        r._r.append(x)
+                elif not box and i == 0 and wd == w: p.alignment = A.LEFT if odd else A.RIGHT; self.en(p, title, size=9.5, bold=True, color=self.M)
+        h.paragraphs[0]._p.getparent().remove(h.paragraphs[0]._p); q = h.add_paragraph(); q.paragraph_format.space_after = Pt(0); q.paragraph_format.line_spacing = Pt(4)
+    def section(self, title, first=False):
+        s = self.doc.add_section(WD_SECTION.ODD_PAGE if first else WD_SECTION.NEW_PAGE); self.header(s, title, True); self.header(s, clean(self.b.cfg['title']['en']), False); return s
+    def cover(self):
+        c = self.b.cfg; T, P, E = c['title'], c['people'], c['edition']; big = c['design'].get('title_size', 58)
+        def L(t, size, line, after=0, before=0, bold=False, color=None, arabic=False):
+            q = self.p(A.CENTER, before, after, line, bidi=arabic); self.ar(q, t, size, bold, color) if arabic else self.en(q, t, size=size, bold=bold, color=color)
+        L(T['ar_1'], big - 2, 92, before=20, bold=True, arabic=True)
+        if T.get('ar_2'): L(T['ar_2'], 29, 50, 18, bold=True, color=self.M, arabic=True)
+        for x in T['en_lines']: L(x, 20, 27, bold=True)
+        for k, x in enumerate(T.get('note', [])): L(x, 12, 18, before=14 if k == 0 else 0)
+        L('تَأْلِيفُ', 15, 26, before=34, arabic=True); L(P['author_ar'], 24, 42, bold=True, arabic=True); L(P['author'], 14.5, 22, bold=True)
+        L(E.get('state', ''), 11.5, 17, before=60)
+        for x in E.get('source', []): L(x, 9.5, 14)
+    def toc(self):
+        c = self.b.cfg.get('contents', {}); q = self.p(A.CENTER, 0, 0, bidi=True, keep=True); self.ar(q, c.get('ar', 'الْفِهْرِس'), 27, True, self.M)
+        q = self.p(A.CENTER, 0, 10, keep=True, style='Heading 1'); self.run(q, c.get('en', 'Contents'), size=16.5, bold=True, color=self.M)
+        for l, e, i in self.rows:
+            q = self.p(A.LEFT, 6 if l == 0 else 0, 1.5, 15); f = q.paragraph_format; f.left_indent = Mm(5 * l + 4); f.first_line_indent = Mm(-4); f.right_indent = Mm(9)
+            if l == 0: f.keep_with_next = True
+            tabs = OE('w:tabs'); tb = OE('w:tab')
+            for k, v in (('val', 'right'), ('leader', 'dot'), ('pos', dxa(W))): tb.set(qn('w:' + k), str(v))
+            tabs.append(tb); q._p.pPr.insert_element_before(tabs, 'w:suppressAutoHyphens', 'w:bidi', 'w:adjustRightInd', 'w:snapToGrid', 'w:spacing', 'w:ind', 'w:contextualSpacing', 'w:mirrorIndents', 'w:jc', 'w:outlineLvl', 'w:rPr')
+            st = dict(size=11.5 if l == 0 else 10.5, bold=l == 0, color=self.M if l == 0 else None); self.en(q, e, **st); self.run(q, '\t', **st); name = 'b' + i.replace('.', '_')
+            for ty, tx in (('begin', None), (None, f' PAGEREF {name} \\h '), ('separate', None), ('text', str(self.pages.get(i, ''))), ('end', None)):
+                r = self.run(q, tx if ty == 'text' else '', **st)
+                if ty == 'text': continue
+                for z in r._r.findall(qn('w:t')): r._r.remove(z)
+                if ty: x = OE('w:fldChar'); x.set(qn('w:fldCharType'), ty)
+                else: x = OE('w:instrText'); x.set(qn('xml:space'), 'preserve'); x.text = tx
+                r._r.append(x)
+    def gloss(self):
+        g = self.b.glossary()
+        if not g: return
+        self.section('Working Glossary'); q = self.p(A.CENTER, 0, 8, keep=True, style='Heading 1'); self.run(q, 'Working Glossary', size=16.5, bold=True, color=self.M)
+        q = self.p(A.LEFT, 0, 8); self.run(q, 'For the people working on the translation.', size=10.5)
+        t = self.doc.add_table(0, 2); t.autofit = False; t.style = 'Table Grid'
+        for r in g:
+            c = t.add_row().cells; c[0].width = Mm(48); c[1].width = Mm(78); p = c[0].paragraphs[0]; pp = p._p.get_or_add_pPr(); pp.append(OE('w:bidi')); self.ar(p, r['ar'], 14); self.en(c[1].paragraphs[0], r['en'], size=10.5)
+            for x in c: x.paragraphs[0].paragraph_format.space_after = Pt(0)
+    def build(self, out):
+        d = self.doc = Document(); self.box = None; self.rows = contents(self.b); self.targets = {i for _, _, i in self.rows}
+        st = d.styles['Normal']; st.font.name = EN; st.font.size = Pt(11.5); st.element.rPr.rFonts.set(qn('w:cs'), AR); st.paragraph_format.space_after = Pt(0)
+        lang = OE('w:lang'); lang.set(qn('w:val'), 'en-GB'); lang.set(qn('w:bidi'), 'ar-SA'); st.element.rPr.append(lang)
+        for k in (1, 2, 3):
+            h = d.styles[f'Heading {k}']; h.font.name = EN; h.font.color.rgb = RGBColor.from_string(self.M); h.font.bold = True; rf = h.element.rPr.rFonts
+            for x in list(rf.attrib): 
+                if 'heme' in x: del rf.attrib[x]
+            for x in ('ascii', 'hAnsi', 'cs', 'eastAsia'): rf.set(qn('w:' + x), EN)
+        s = d.sections[0]; s.page_width, s.page_height = Mm(170), Mm(240); s.top_margin, s.bottom_margin, s.left_margin, s.right_margin = Mm(30), Mm(19), Mm(22), Mm(22); s.header_distance, s.footer_distance = Mm(15), Mm(8)
+        d.settings.odd_and_even_pages_header_footer = True; d.core_properties.title = self.b.cfg['title']['en']; d.core_properties.author = self.b.cfg['people']['author']; d.core_properties.comments = ''
+        self.cover()
+        for k, c in enumerate(self.b.chapters):
+            self.section(c.header, k == 0)
+            for b in c.blocks: self.block(b)
+        if self.rows: self.section('Contents'); self.toc()
+        self.gloss(); buf = io.BytesIO(); d.save(buf); self.finish(buf, out); return self.ncom
+    # ---------------------------------------------------------------- footnotes and fonts, written straight into the package
+    def finish(self, buf, out):
+        z = zipfile.ZipFile(buf); I = {n: z.read(n) for n in z.namelist() if not n.endswith('/')}; ns = nsdecls('w', 'r'); rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/'
+        ct = I['[Content_Types].xml'].decode(); dr = I['word/_rels/document.xml.rels'].decode(); se = I['word/settings.xml'].decode()
+        if self.used_notes:
+            hold = Document(); notes = ''
+            for k, i in enumerate(self.used_notes, 1):
+                p = hold.add_paragraph(); self.en(p, ' ' + self.notes[i].en, size=9.5); body = ''.join(self._xml(r._r) for r in p.runs)
+                notes += f'<w:footnote w:id="{k}"><w:p><w:pPr><w:spacing w:after="40"/><w:jc w:val="both"/></w:pPr><w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:footnoteRef/></w:r>{body}</w:p></w:footnote>'
+            I['word/footnotes.xml'] = f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:footnotes {ns}><w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote><w:footnote w:type="continuationSeparator" w:id="0"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:footnote>{notes}</w:footnotes>'.encode()
+            ct = ct.replace('</Types>', '<Override PartName="/word/footnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml"/></Types>')
+            dr = dr.replace('</Relationships>', f'<Relationship Id="rIdFn" Type="{rel}footnotes" Target="footnotes.xml"/></Relationships>')
+        F = {EN: {'embedRegular': 'GentiumBookPlus_400Regular.ttf', 'embedBold': 'GentiumBookPlus_700Bold.ttf', 'embedItalic': 'GentiumBookPlus_400Regular_Italic.ttf'}, AR: {'embedRegular': 'ScheherazadeNew_400Regular.ttf', 'embedBold': 'ScheherazadeNew_700Bold.ttf'}, QF: {'embedRegular': 'Hafs.ttf'}}
+        rels = tab = ''; k = 0
+        for name, d in F.items():
+            e = ''
+            for tag, f in d.items():
+                k += 1; g = str(uuid.uuid4()).upper(); key = bytes.fromhex(g.replace('-', ''))[::-1]; b = bytearray(open(os.path.join(FONTS, f), 'rb').read())
+                for i in range(32): b[i] ^= key[i % 16]
+                I[f'word/fonts/font{k}.odttf'] = bytes(b); rels += f'<Relationship Id="rId{k}" Type="{rel}font" Target="fonts/font{k}.odttf"/>'; e += f'<w:{tag} r:id="rId{k}" w:fontKey="{{{g}}}"/>'
+            tab += f'<w:font w:name="{name}"><w:charset w:val="{"00" if name == EN else "B2"}"/><w:family w:val="auto"/><w:pitch w:val="variable"/>{e}</w:font>'
+        I['word/fontTable.xml'] = f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:fonts {ns}>{tab}</w:fonts>'.encode()
+        I['word/_rels/fontTable.xml.rels'] = f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{rels}</Relationships>'.encode()
+        ct = re.sub(r'(<Types[^>]*>)', r'\1<Default Extension="odttf" ContentType="application/vnd.openxmlformats-officedocument.obfuscatedFont"/>', ct, count=1)
+        if 'fontTable+xml' not in ct: ct = ct.replace('</Types>', '<Override PartName="/word/fontTable.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.fontTable+xml"/></Types>')
+        if 'fontTable' not in dr: dr = dr.replace('</Relationships>', f'<Relationship Id="rIdFt" Type="{rel}fontTable" Target="fontTable.xml"/></Relationships>')
+        se = re.sub(r'<w:zoom[^>]*/>', '<w:zoom w:percent="100"/>', se)
+        if 'embedTrueTypeFonts' not in se: se = re.sub(r'(<w:zoom[^>]*/>)', r'\1<w:embedTrueTypeFonts/>', se, count=1) if '<w:zoom' in se else re.sub(r'(<w:settings[^>]*>)', r'\1<w:embedTrueTypeFonts/>', se, count=1)
+        I['[Content_Types].xml'], I['word/_rels/document.xml.rels'], I['word/settings.xml'] = ct.encode(), dr.encode(), se.encode()
+        with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as o:
+            for n in ['[Content_Types].xml'] + [n for n in I if n != '[Content_Types].xml']: o.writestr(n, I[n])
+    def _xml(self, el):
+        from lxml import etree
+        return re.sub(r' xmlns:\w+="[^"]+"', '', etree.tostring(el, encoding='unicode'))

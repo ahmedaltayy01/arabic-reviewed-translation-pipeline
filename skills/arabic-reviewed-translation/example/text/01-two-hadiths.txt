@@ -1,0 +1,40 @@
+#header: Two Hadiths
+
+[chapter p1]
+ar: الْحَدِيثُ الْأَوَّلُ
+en: The First Hadith
+sub: Actions Are by Intentions
+? C | العنوان الفرعي | used: Actions Are by Intentions | why: The print has only "The First Hadith". The subtitle was added as an example.
+
+[body p1]
+ar: عن أمير المؤمنين أبي حفص عمر بن الخطاب رضي الله عنه، قال: سمعت رسول الله صلى الله عليه وسلم يقول:
+en: From the Commander of the Believers, Abū Ḥafṣ ʿUmar ibn al-Khaṭṭāb, may Allah be pleased with him, who said: I heard the Messenger of Allah ﷺ say:
+
+[hadith p1]
+ar: «إِنَّمَا الْأَعْمَالُ بِالنِّيَّاتِ وَإِنَّمَا لِكُلِّ امْرِئٍ مَا نَوَى، فَمَنْ كَانَتْ هِجْرَتُهُ إِلَى اللَّهِ وَرَسُولِهِ، فَهِجْرَتُهُ إِلَى اللَّهِ وَرَسُولِهِ، وَمَنْ كَانَتْ هِجْرَتُهُ لِدُنْيَا يُصِيبُهَا أَوِ امْرَأَةٍ يَنْكِحُهَا، فَهِجْرَتُهُ إِلَى مَا هَاجَرَ إِلَيْهِ»
+en: “Actions are only by intentions, and each person has only what he intended. Whoever emigrates for Allah and His Messenger, his emigration is for Allah and His Messenger. Whoever emigrates for some worldly thing that he hopes to gain, or for a woman whom he wishes to marry, his emigration is for that to which he emigrated.”
+? B | إنما الأعمال بالنيات | used: Actions are only by intentions | or: Actions are judged only by intentions // Actions are valid only by intentions | ask: The Arabic does not say what about the actions depends on the intention. Leave it open, as it is? | why: The scholars supply either the validity of the action or its reward. The plain wording leaves both possible.
+
+[body p1]
+ar: رواه إماما المحدثين أبو عبد الله محمد بن إسماعيل بن إبراهيم بن المغيرة بن بردزبه البخاري، وأبو الحسين مسلم بن الحجاج بن مسلم القشيري النيسابوري رضي الله عنهما في صحيحيهما اللذين هما أصح الكتب المصنفة.
+en: It was reported by the two imams of the scholars of hadith, Abū ʿAbd Allāh Muḥammad ibn Ismāʿīl ibn Ibrāhīm ibn al-Mughīrah ibn Bardizbah al-Bukhārī and Abū al-Ḥusayn Muslim ibn al-Ḥajjāj ibn Muslim al-Qushayrī al-Naysābūrī, may Allah be pleased with them both, in their two *Ṣaḥīḥ* collections, which are the most authentic of the books that have been compiled.
+
+[chapter p2]
+ar: الْحَدِيثُ الْعَاشِرُ
+en: The Tenth Hadith
+
+[body p2]
+ar: عن أبي هريرة رضي الله عنه قال: قال رسول الله صلى الله عليه وسلم:
+en: From Abū Hurayrah, may Allah be pleased with him, who said: the Messenger of Allah ﷺ said:
+
+[hadith p2]
+ar: «إِنَّ اللَّهَ تَعَالَى طَيِّبٌ لَا يَقْبَلُ إِلَّا طَيِّبًا، وَإِنَّ اللَّهَ تَعَالَى أَمَرَ الْمُؤْمِنِينَ بِمَا أَمَرَ بِهِ الْمُرْسَلِينَ، فَقَالَ تَعَالَى: ﴿23:51|يا أيها الرسل كلوا من الطيبات واعملوا صالحا﴾، وَقَالَ تَعَالَى: ﴿2:172|يا أيها الذين آمنوا كلوا من طيبات ما رزقناكم﴾، ثُمَّ ذَكَرَ الرَّجُلَ يُطِيلُ السَّفَرَ: أَشْعَثَ أَغْبَرَ، يَمُدُّ يَدَيْهِ إِلَى السَّمَاءِ: يَا رَبِّ يَا رَبِّ، وَمَطْعَمُهُ حَرَامٌ، وَمَشْرَبُهُ حَرَامٌ، وَمَلْبَسُهُ حَرَامٌ، وَغُذِيَ بِالْحَرَامِ، فَأَنَّى يُسْتَجَابُ لِذَلِكَ؟»
+en: “Allah the Exalted is good and accepts only what is good. Allah the Exalted has commanded the believers with what He commanded the messengers. He, the Exalted, said, ‘O messengers, eat of the good things and act righteously’ [[al-Muʾminūn: 51]], and He, the Exalted, said, ‘O you who believe, eat of the good things We have provided for you’ [[al-Baqarah: 172]].” Then he mentioned the man who makes a long journey, dishevelled and covered in dust, stretching out his hands to the sky: “O Lord, O Lord”, while his food is unlawful, his drink is unlawful, his clothing is unlawful and he has been nourished with the unlawful. “How could he be answered?”
+? A | فأنى يستجاب لذلك | used: How could he be answered? | or: How could that be answered? | ask: Is it the man who is not answered, or his supplication? | why: لذلك can point back to the man or to his calling upon Allah. Both are found in the explanations of the hadith.
+? B | إن الله تعالى طيب | used: Allah the Exalted is good | or: Allah the Exalted is pure | ask: طيب means good, and also pure and free of every fault. Which word should the reader see? | why: Said of Allah, the word is explained as free of every fault. “Good” keeps the link with the good things that follow.
+
+[body p2]
+ar: رواه مسلم.
+en: Muslim reported it.
+
+[ornament]
