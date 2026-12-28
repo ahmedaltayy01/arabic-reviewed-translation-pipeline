@@ -394,6 +394,21 @@ def test_long_titles_stay_inside_the_artwork(long_titles):
         assert all(20 < float(a) and float(z) < wide - 20 for a, _, z, _, w in words if w.strip()), page[:300]
 
 
+def test_vowel_signs_never_touch_the_next_line(long_titles):
+    from core.book import Book
+    from core.fit import MM, Fit
+
+    fit = Fit(Book(str(long_titles)))
+    title = fit.arabic(LONG[0], 96, (24, 22, 20, 18))
+    assert len(title.rows) > 1 and ' '.join(title.rows) == LONG[0]
+    assert all(x in fit.inks for x in title.rows), 'the ink was not measured'
+    for above, below in zip(title.rows, title.rows[1:]):
+        assert title.lead >= fit.apart(above, title.size, below, title.size, 0.1)
+    # a sign deep under one line and one high over the next need more room than plain letters
+    deep, high, plain = 'فِي هَدْيِهِ', 'الْأَمْرُ أَنَّهُ', 'سمر'
+    assert fit.apart(deep, 20, high, 20) > fit.apart(plain, 20, plain, 20) + 0.5 * 20 * MM
+
+
 def test_the_artwork_grows_with_the_title(long_titles):
     from xml.etree import ElementTree
 

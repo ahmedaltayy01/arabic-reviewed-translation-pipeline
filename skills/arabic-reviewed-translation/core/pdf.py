@@ -7,7 +7,7 @@ import re
 from . import ornament as O
 from .arabic import norm, strip
 from .book import clean
-from .fit import MM, Fit
+from .fit import EM, HIGH, MM, Fit
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 esc = lambda t: html.escape(t, quote=False)
@@ -84,6 +84,18 @@ class Pdf:
 
         return re.sub(r'﴿(?:([\d:\-]+)\|)?([^﴾]*)﴾', v, esc(t))
 
+    def arabic(self, kind, title, room, sizes, most=2):
+        """an Arabic heading. The box that comes out ends exactly where its ink ends"""
+        X = self.fit.arabic(title, room, sizes, most)
+        em = X.size * MM
+        lead = X.lead / em
+        base = self.fit.base + (lead - HIGH / EM) / 2
+        rows = ''.join(f'<div>{x}</div>' for x in X.rows)
+        return (
+            f'<div class="{kind} rows" lang="ar" style="font-size:{X.size:g}pt;line-height:{lead:.3f}">'
+            f'<div style="margin:{X.up / em - base:.3f}em 0 {X.down / em - lead + base:.3f}em">{rows}</div></div>'
+        )
+
     # ---- blocks
     def block(self, b):
         a = b.printed
@@ -114,22 +126,22 @@ class Pdf:
             h1 = self.sized('Gen', b.en, 106, (16.5, 15.5, 14.5, 13.5), 3, asked)
             star = f'<img class="ru" src="{self.art("rule")}">'
             if b.plain:
-                ar = self.sized('Sch', a, 118, (28, 25, 22, 19))
-                return f'<header class="ch plain"{i}><div class="cha" lang="ar" style="{ar}">{a}</div>{star}<h1 style="{h1}">{E}</h1></header>'
-            ar = self.sized('Sch', a, 104, (24, 22, 20, 18, 16.5))
+                ar = self.arabic('cha', a, 118, (28, 25, 22, 19))
+                return f'<header class="ch plain"{i}>{ar}{star}<h1 style="{h1}">{E}</h1></header>'
+            ar = self.arabic('cha', a, 104, (24, 22, 20, 18, 16.5))
             return (
                 f'<header class="ch"{i}><img class="cr" src="{self.art("crest")}"><div class="fx">'
-                f'<div class="cha" lang="ar" style="{ar}">{a}</div>{star}<h1 style="{h1}">{E}</h1>'
+                f'{ar}{star}<h1 style="{h1}">{E}</h1>'
                 + (f'<div class="chs">{S}</div>' if b.sub else '')
                 + f'</div><img class="dr" src="{self.art("drop")}"></header>'
             )
         if t == 'section':
-            ar = self.sized('Sch', a, 98, (18, 17, 16))
+            ar = self.arabic('sa', a, 98, (18, 17, 16))
             h2 = self.sized('Gen', b.en, 98, (13.6, 13, 12.4), 3, 5 * len(self.ask.get(b.id, [])))
             bud = f'src="{self.art("side")}"'
             return (
                 f'<div class="sec"{i}><img class="bu l" {bud}><img class="bu r" {bud}>'
-                f'<div class="sa" lang="ar" style="{ar}">{a}</div><h2 style="{h2}">{E}</h2></div>'
+                f'{ar}<h2 style="{h2}">{E}</h2></div>'
             )
         if t == 'item':
             asked = 5 * len(self.ask.get(b.id, []))
@@ -138,7 +150,7 @@ class Pdf:
             if sum(wide) + 28 + asked > 126:  # one below the other
                 h3 = self.sized('Gen', b.en, 120, (12.6,), 9, asked)
                 return (
-                    f'<div class="it st"{i}><div class="ia" lang="ar">{a}</div><div class="un"><img class="mk" {star}></div>'
+                    f'<div class="it st"{i}>{self.arabic("ia", a, 126, (16.5,), 9)}<div class="un"><img class="mk" {star}></div>'
                     f'<h3 style="{h3}">{E}</h3></div>'
                 )
             return (
@@ -202,44 +214,73 @@ class Pdf:
         return css
 
     def title_page(self):
-        """everything has its usual place as long as it fits. A long title gets smaller type, and what follows moves down"""
+        """the titles stand one below the other with free space between their ink. A long title gets smaller type"""
         c, fit, room = self.b.cfg, self.fit, 106
         T, P = c['title'], c['people']
         note = T.get('note', [])
+        first, last = 15, 131  # below the ornament and above the author
 
-        def tops(parts):  # where both Arabic titles, the English one and the note begin
-            (_, s1, n1, _), (_, s2, n2, _), (_, s3, n3, _) = parts
-            y1 = 24
-            y2 = max(54 if n2 else 0, y1 + n1 * s1 * (1.15 if n1 == 1 else 1.32) * MM + (5 if n2 else 0))
-            y3 = max(77, y2 + n2 * s2 * 1.3 * MM + 6)
-            return y1, y2, y3, max(103, y3 + n3 * s3 * 1.25 * MM + 5)
+        def used(one, two, size, n):  # without the free space over, between and under the titles
+            second = fit.apart(one.rows[-1], one.size, two.rows[0], two.size) if two.rows else one.down
+            return (
+                one.tall
+                - one.down
+                + second
+                + (two.tall - two.up if two.rows else 0)
+                + n * size * 1.25 * MM
+                + 5 * len(note)
+            )
 
-        parts = fit.cover(c, room, lambda parts: tops(parts)[3] + 5 * len(note) <= 131)  # the author stands below that
-        (ar_1, s1, n1, w1), (ar_2, s2, n2, w2), (title, s3, n3, w3) = parts
-        y1, y2, y3, y4 = tops(parts)
-        wide = lambda n, w: f';padding:0 {max(0, room - w) / 2:.1f}mm;box-sizing:border-box' if n > 1 and w else ''
-        by, rows, _ = fit.choose('Sch', P['author_ar'], room, (24, 21, 18, 16), 1)
-        y5 = max(159, 144 + rows * by * 1.3 * MM + 2)
-        en_by = fit.choose('Gen', P['author'], room, (14.5, 13, 12), 1)[0]
-        state = 'Working copy. The coloured words and their numbers belong to the Excel sheet'
-        state = state if self.ask else c['edition'].get('state', '')
-        # the name on the side ornament: one line, or two smaller ones, or its beginning
-        side = T['ar_1']
-        size, n, w = fit.choose('Sch', side, 58, (29, 26, 23, 20, 18, 16), 1)
-        if n > 1:
-            size, n, w = fit.choose('Sch', side, 56, (14.5, 13, 12))
-        if n > 2:
-            side, size, n, w = fit.short('Sch', side, 16, 58), 16, 1, 58
-        edge = (72 - w) / 2 if n > 1 else 0
-        side = f'<div style="font-size:{size:g}pt;line-height:{(19 if n == 1 else 8):g}mm;padding:{0 if n == 1 else 1:g}mm {edge:.1f}mm">{side}</div>'
-        low = y4 + 5 * len(note)  # a star between the title and the author, if there is room
+        free = [7, 4.5, 7, 5 if note else 0]
+        one, two, title, s3, n3, w3 = fit.cover(c, room, lambda *x: used(*x) + sum(free) <= last - first)
+        more = min(1.5, max(1, (last - first - 16 - used(one, two, s3, n3)) / sum(free)))
+        free = [x * more for x in free]
+
+        def put(X, y, look=''):
+            """the lines of a title, the first with its baseline at y"""
+            top = lambda k: y + k * X.lead - (self.fit.base - (HIGH / EM - 1) / 2) * X.size * MM
+            return ''.join(
+                f'<div class="A" lang="ar" style="top:{top(k):.2f}mm;font-size:{X.size:g}pt{look}">{x}</div>'
+                for k, x in enumerate(X.rows)
+            )
+
+        y = first + free[0] + one.up
+        titles = put(one, y)
+        y += one.lead * (len(one.rows) - 1)
+        if two.rows:
+            y += fit.apart(one.rows[-1], one.size, two.rows[0], two.size) + free[1]
+            titles += put(two, y, f';color:{self.M}')
+            y += two.lead * (len(two.rows) - 1)
+        y3 = (
+            y + (two if two.rows else one).down + free[2] - 0.12 * s3 * MM
+        )  # the English letters begin lower than their line
+        y4 = y3 + n3 * s3 * 1.25 * MM + free[3]
+        low = y4 + 5 * len(note)
         star = (
             f'<img class="ru" style="top:{(low + 135) / 2 - 2.2:.1f}mm" src="{self.art("rule")}">' if low < 122 else ''
         )
-        return f'''<div class="front"><img class="band" src="{self.art('band')}"><div class="vline"></div><div class="vt" lang="ar">{side}</div><div class="tp"><img class="hp" src="{self.art('headpiece')}">{star}
-<div class="A" lang="ar" style="top:{y1}mm;font-size:{s1}pt;line-height:{1.15 if n1 == 1 else 1.32}{wide(n1, w1)}">{ar_1[0]}</div><div class="A" lang="ar" style="top:{y2:.1f}mm;font-size:{s2}pt;line-height:1.3;color:{self.M}{wide(n2, w2)}">{ar_2[0]}</div>
-<div style="top:{y3:.1f}mm;font-size:{s3}pt;font-weight:bold;line-height:1.25{wide(n3, w3)}">{'<br>'.join(esc(x) for x in title)}</div><div style="top:{y4:.1f}mm;font-size:12pt">{'<br>'.join(self.en(x) for x in note)}</div>
-<div class="A" lang="ar" style="top:135mm;font-size:15pt;font-weight:normal">تَأْلِيفُ</div><div class="A" lang="ar" style="top:144mm;font-size:{by:g}pt;line-height:1.3">{P['author_ar']}</div><div style="top:{y5:.1f}mm;font-size:{en_by:g}pt;font-weight:bold">{esc(P['author'])}</div>
+        pad = f';padding:0 {max(0, room - w3) / 2:.1f}mm;box-sizing:border-box' if w3 else ''
+
+        author = fit.arabic(P['author_ar'], room, (24, 21, 18, 16), 1)
+        by = 146 + author.up
+        y5 = max(159, by + author.lead * (len(author.rows) - 1) + author.down + 2.5)
+        en_by = fit.choose('Gen', P['author'], room, (14.5, 13, 12), 1)[0]
+        state = 'Working copy. The coloured words and their numbers belong to the Excel sheet'
+        state = state if self.ask else c['edition'].get('state', '')
+
+        # the name on the side ornament: one line, or two smaller ones, or its beginning
+        tries = [(x, 1, 15) for x in (29, 26, 23, 20, 18, 16)] + [(x, 2, 14.5) for x in (14.5, 13, 12, 11, 10)]
+        for size, most, high in tries:
+            side = fit.arabic(T['ar_1'], 57, (size,), 9)
+            if len(side.rows) <= most and side.tall <= high and side.width <= 58:
+                break
+        else:
+            side = fit.arabic(fit.short('Sch', T['ar_1'], 16, 58), 58, (16, 14), 1)
+        side = put(side, (19 - side.tall) / 2 + side.up)
+        return f'''<div class="front"><img class="band" src="{self.art('band')}"><div class="vline"></div><div class="vt">{side}</div><div class="tp"><img class="hp" src="{self.art('headpiece')}">{star}
+{titles}
+<div style="top:{y3:.1f}mm;font-size:{s3}pt;font-weight:bold;line-height:1.25{pad}">{'<br>'.join(esc(x) for x in title)}</div><div style="top:{y4:.1f}mm;font-size:12pt">{'<br>'.join(self.en(x) for x in note)}</div>
+<div class="A" lang="ar" style="top:136mm;font-size:15pt;font-weight:normal">تَأْلِيفُ</div>{put(author, by)}<div style="top:{y5:.1f}mm;font-size:{en_by:g}pt;font-weight:bold">{esc(P['author'])}</div>
 <div style="top:196mm;font-size:11.5pt">{esc(state)}</div></div></div>
 <div class="front"><div class="bas" lang="ar">بِسۡمِ ٱللَّهِ ٱلرَّحۡمَٰنِ ٱلرَّحِيمِ</div><div class="imp">{'<br>'.join(esc(x) for x in c['edition'].get('source', []))}</div></div>'''
 

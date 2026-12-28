@@ -26,7 +26,8 @@ FONTS = os.path.join(HERE, '..', 'fonts')
 EN, AR, QF = 'Gentium Book Plus', 'Scheherazade New', 'KFGQPC Uthmanic Script HAFS'
 W = 126
 PT = 0.352778  # a point in mm
-TALL = 1.62  # height of an Arabic line for each point of size, with all its vowel signs
+TALL = 1.62  # the least height of an Arabic line for each point of size
+OVER = 0.8  # share of a line with a fixed height that lies over the baseline, in Word as in LibreOffice
 
 
 def dxa(mm):
@@ -278,16 +279,33 @@ class Word:
         room, gap, foot = 104, 17, 8  # gap: the line with the star; foot: under the text
         if b.type == 'section':
             sizes, room, gap, foot = ((18, 17, 16), (13.5, 13, 12.5)), 98, 1, 9
-        ar, ar_n, ar_w = self.fit.choose('Sch', b.printed, room, sizes[0])
+        ar = self.fit.arabic(b.printed, room, sizes[0])
+        line, spill = self.heights(ar)
+        gap = max(gap, 2 * (spill + 9)) if b.type == 'chapter' else spill + 3
         en, en_n, en_w = self.fit.choose('Gen', b.en, room, sizes[1], 3)
         sub = 17 * self.fit.lines('Gen', b.sub, room / 12)[0] if b.type == 'chapter' and b.sub else 0
-        star = 3 + ar_n * ar * TALL + gap / 2
+        star = 3 + len(ar.rows) * line + gap / 2
         tall = star + gap / 2 + en_n * en * 1.3 + sub + foot
         side = lambda wide: max(6, (W - wide - 3) / 2)
-        L = {'ar': (ar, side(ar_w)), 'en': (en, side(en_w)), 'gap': gap, 'foot': foot}
+        L = {'ar': (ar, line, side(ar.width)), 'en': (en, side(en_w)), 'gap': gap, 'foot': foot}
         if b.type == 'section':
             return L | {'art': O.plate(self.C, round(tall * PT, 2))}
         return L | {'art': O.frame(self.C, round(tall * PT, 2), round(star * PT, 2))}
+
+    def heights(self, X):
+        """the height of a line of this Arabic title in points, so that no sign touches the next line or is cut off, and how
+        far the ink reaches out of the last line"""
+        line = max(TALL * X.size, X.lead / PT, X.up / PT / OVER)
+        return line, max(0, X.down / PT - (1 - OVER) * line)
+
+    def title(self, X, line, before, after=0, ind=0, keep=True, color=None):
+        """a paragraph with the lines of an Arabic title"""
+        q = self.p(A.CENTER, before, after, line, ind=ind, keep=keep, bidi=True)
+        for k, row in enumerate(X.rows):
+            if k:
+                q.add_run().add_break()
+            self.ar(q, row, X.size, True, color)
+        return q
 
     def draw(self):
         """all pictures of the book, made in one go"""
@@ -326,8 +344,8 @@ class Word:
         fl = [x for x in b.flags if x.level in self.levels]
         first = None
 
-        def arab(center=False, bold=False, before=3, ind=0, after=1.5):
-            q = self.p(A.CENTER if center else A.LEFT, before, after, 26, ind=ind, keep=True, bidi=True)
+        def arab(center=False, bold=False, before=3, ind=0, after=1.5, line=28.5):
+            q = self.p(A.CENTER if center else A.LEFT, before, after, line, ind=ind, keep=True, bidi=True)
             return q
 
         def eng(center=False, ind=0, after=8, **k):
@@ -340,7 +358,7 @@ class Word:
             self.en(first, e, fl)
         elif t == 'ayah':
             ref = b.q or self.auto(a)
-            first = arab(True, before=4.5)
+            first = arab(True, before=4.5, line=30)
             self.verse(first, ref, a, 16)
             q = eng(True, 4)
             self.run(
@@ -368,17 +386,17 @@ class Word:
             eng(c, 6)
         elif t == 'chapter':
             if b.plain:
-                first = self.p(A.CENTER, 45, 0, keep=True, bidi=True)
-                self.ar(first, a, self.fit.choose('Sch', a, 122, (27, 24, 21, 18))[0], True, self.M)
+                ar = self.fit.arabic(a, 122, (27, 24, 21, 18))
+                line, spill = self.heights(ar)
+                first = self.title(ar, line, 45, spill + 4, color=self.M)
                 q = self.p(A.CENTER, 0, 21, keep=True, style='Heading 1')
                 self.en(q, e, fl, size=16.5, bold=True, color=self.M)
             else:
                 X = self.set[b.id]
                 first = self.p(line=(O.CREST + O.BAND) / PT + 3, keep=True)
                 self.behind(first, X['art'])
-                size, side = X['ar']
-                q = self.p(A.CENTER, 0, 0, size * TALL, ind=side, keep=True, bidi=True)
-                self.ar(q, a, size, True, self.M)
+                ar, line, side = X['ar']
+                self.title(ar, line, 0, ind=side, color=self.M)
                 size, side = X['en']
                 foot = X['foot'] + (O.BAND + O.DROP) / PT + 5
                 q = self.p(A.CENTER, X['gap'], 0 if b.sub else foot, size * 1.3, ind=side, keep=True, style='Heading 1')
@@ -390,9 +408,8 @@ class Word:
             X = self.set[b.id]
             first = self.p(line=15, keep=True)
             self.behind(first, X['art'], 12)
-            size, side = X['ar']
-            q = self.p(A.CENTER, 0, 0, size * TALL, ind=side, keep=True, bidi=True)
-            self.ar(q, a, size, True, self.M)
+            ar, line, side = X['ar']
+            self.title(ar, line, 0, ind=side, color=self.M)
             size, side = X['en']
             q = self.p(A.CENTER, X['gap'], X['foot'] + 11, size * 1.3, ind=side, keep=True, style='Heading 2')
             self.en(q, e, fl, size=size, bold=True, color=self.K)
@@ -501,23 +518,29 @@ class Word:
             self.ar(q, t, size, bold, color) if arabic else self.en(q, t, size=size, bold=bold, color=color)
 
         # a longer title gets smaller type, so that everything still has its place on one page of 541 points
-        others = 306 + 14 * len(E.get('source', [])) + 18 * len(T.get('note', []))
-        tall = lambda parts: sum(n * s * h for (_, s, n, _), h in zip(parts, (TALL + 0.3, 1.75, 1.35)))
-        parts = self.fit.cover(c, W - 4, lambda parts: others + tall(parts) <= 541)
-        (ar_1, s1, n1, w1), (ar_2, s2, n2, w2), (title, s3, n3, w3) = parts
-        w1, w2, w3 = (w if n > 1 else 0 for n, w in ((n1, w1), (n2, w2), (n3, w3)))  # lines of about the same length
+        others = 330 + 14 * len(E.get('source', [])) + 18 * len(T.get('note', []))
+
+        def between(one, two):  # the space before the second title
+            need = self.fit.apart(one.rows[-1], one.size, two.rows[0], two.size) / PT + 5
+            return max(0, need - (1 - OVER) * self.heights(one)[0] - OVER * self.heights(two)[0])
+
+        def fits(one, two, size, n):
+            tall = sum(len(x.rows) * self.heights(x)[0] for x in (one, two)) + n * size * 1.35
+            return others + tall + (between(one, two) if two.rows else 0) <= 541
+
+        one, two, title, s3, n3, w3 = self.fit.cover(c, W - 4, fits)
         self.pic('headpiece', 106)
-        L(ar_1[0], s1, s1 * TALL, before=10, bold=True, arabic=True, wide=w1)
-        if ar_2[0]:
-            L(ar_2[0], s2, s2 * 1.75, 18, 0 if n1 == 1 else s1 / 3, bold=True, color=self.M, arabic=True, wide=w2)
-        for x in title:
-            L(x, s3, s3 * 1.35, bold=True, wide=w3)
+        self.title(one, self.heights(one)[0], 10)
+        if two.rows:
+            self.title(two, self.heights(two)[0], between(one, two), color=self.M)
+        for k, x in enumerate(title):
+            L(x, s3, s3 * 1.35, before=0 if k else 10 + self.heights(two if two.rows else one)[1], bold=True, wide=w3)
         for k, x in enumerate(T.get('note', [])):
             L(x, 12, 18, before=14 if k == 0 else 0)
         self.pic('rule', 64, 14)
         L('تَأْلِيفُ', 15, 26, before=10, arabic=True)
-        by = self.fit.choose('Sch', P['author_ar'], W - 4, (24, 21, 18, 16), 1)[0]
-        L(P['author_ar'], by, by * 1.75, bold=True, arabic=True)
+        by = self.fit.arabic(P['author_ar'], W - 4, (24, 21, 18, 16), 1)
+        self.title(by, max(1.75 * by.size, self.heights(by)[0]), 0)
         L(P['author'], 14.5, 22, bold=True)
         L(E.get('state', ''), 11.5, 17, before=32)
         for x in E.get('source', []):
