@@ -84,16 +84,6 @@ def room_in_oblong(a, b, away, power=3.2):
     return 2 * a * (1 - (abs(away) / b) ** power) ** (1 / power)
 
 
-def rows_of(words, count):
-    """every way to break the words into this many lines"""
-    if count == 1:
-        yield [' '.join(words)]
-        return
-    for k in range(1, len(words) - count + 2):
-        for rest in rows_of(words[k:], count - 1):
-            yield [' '.join(words[:k]), *rest]
-
-
 class Front:
     """one front page. cfg: the settings of the book. state: the line at the foot. fonts: the folder of the fonts"""
 
@@ -105,6 +95,7 @@ class Front:
         own = os.path.join(folder, own) if own else ''
         font = lambda name: os.path.join(fonts, name)
         self.AR = own if own and os.path.exists(own) else font('Amiri_700Bold.ttf')
+        self.amiri = self.AR == font('Amiri_700Bold.ttf')  # its vowel signs are brought to their letters; a font of the person is left as it is
         self.NASKH = font('ScheherazadeNew_400Regular.ttf')
         self.BOLD, self.PLAIN = font('GentiumBookPlus_700Bold.ttf'), font('GentiumBookPlus_400Regular.ttf')
         self.SLANT = font('GentiumBookPlus_400Regular_Italic.ttf')
@@ -255,7 +246,7 @@ class Front:
         """one line as outlines. Each is shaped once"""
         key = (font, text, size)
         if key not in self.made:
-            self.made[key] = Line(font, text, size)
+            self.made[key] = Line(font, text, size, gap=self.WORDS if font == self.AR else 0, seat=font == self.AR and self.amiri)
         return self.made[key]
 
     def lines(self, font, rows, size):
@@ -352,6 +343,27 @@ class Front:
                         return made
         return self.lines(font, self.best_rows(font, words, min(most, len(words)))[0], sizes[-1])
 
+    def author_name(self, text, mid, small, word, under):
+        """the Arabic name of the author in the largest size that its field holds -> the line, and where it stands.
+        mid: the middle line of the field, small: its height. word: the small word over the name, whose ink ends at
+        under. The name keeps away from the rounded rim at every point of its ink, and from the small word where it
+        passes under it. It stands in the middle of the room under the small word, as far as these limits allow"""
+        a, b, power, away = self.BY - 2, small / 2 - 1.9, 2.6, 1.3  # the inner line of the field, and the room to it
+        line = base = None
+        for size in (25, 23, 21, 19, 17, 15, 13, 11.5):
+            line = self.line(self.AR, text, size)
+            lowest, highest = mid - b, mid + b  # the line the letters stand on, between these
+            for x, top, foot in line.columns():
+                half = b * (1 - min(1.0, (abs(x) + away) / a) ** power) ** (1 / power) - away
+                ceiling = max(mid - half, under + 1.3) if abs(x) <= word.width / 2 + 1.5 else mid - half
+                lowest, highest = max(lowest, ceiling + top), min(highest, mid + half + foot)
+            first, last = under + 1.3, mid + b - 2.2
+            wanted = first + (last - first - line.height) / 2 + line.rise
+            base = min(highest, max(lowest, wanted))
+            if highest - lowest >= self.PLAY and line.width <= 2 * a - 6:
+                break
+        return line, base
+
     def english_title(self):
         """the English name of the book: large in one or two lines, and a long name smaller in up to three"""
         T = self.cfg['title']
@@ -374,6 +386,9 @@ class Front:
     # ------------------------------------------------------------ the page
     HALF, LOW, HIGH, PAD, TOP = 62.0, 56.0, 88.0, 9.5, 22.0  # the field of the title: half its width, its heights, room inside, its top
     ROOM = 126.0  # the widest line of English
+    BY, BY_TALL = 56.0, 34.0  # the field of the author: half its width, and its height
+    PLAY = 1.5  # the author's name is made smaller until it could move this far up and down in its field
+    WORDS = 0.07  # room added between two Arabic words, in parts of the size: with all their signs they stand close
 
     def svg(self):
         c = self.cfg
@@ -424,21 +439,23 @@ class Front:
         for k, line in enumerate(reversed(state)):
             out += f'<path d="{line.path(MID, foot - k * 4.5)}" fill="{GOLD}" opacity=".92"/>'
         top_of_state = foot - (len(state) - 1) * 4.5 - (3.2 if state else -2)
-        en_by = self.wrapped(self.BOLD, P['author'], (14, 13, 12, 11, 10), 126, 1)[0]
-        base_by = top_of_state - 6.0
-        out += self.plain(en_by, MID, base_by)
-        by = self.wrapped(self.AR, P['author_ar'], (25, 23, 21, 19, 17, 15, 13), 86, 1)[0]
-        word = Line(self.NASKH, 'تَأْلِيفُ', 12)
-        low, small = base_by - en_by.rise - 5.2, 29.0
-        mid = low - small / 2
-        out += self.tinted(oblong(MID, mid, 52, small / 2, 2.6), MID, mid, 50, small * 0.7, 'url(#sweep)', 0.6)
-        out += f'<path d="{oblong(MID, mid, 50, small / 2 - 1.9, 2.6)}" fill="none" stroke="{GOLD}" stroke-width=".2"/>'
-        for s in (-1, 1):
-            out += f'<path d="{star(MID + s * 55.2, mid, 1.7, 1.05, 8)}" fill="{GOLD}"/>'
-        out += f'<path d="{word.path(MID, mid - small / 2 + 3.6 + word.rise)}" fill="{CREAM}" opacity=".9"/>'
-        room = small - 3.6 - word.height - 3.0  # under the small word
-        out += self.gold(by, MID, mid - small / 2 + 3.6 + word.height + 0.4 + (room - by.height) / 2 + by.rise)
-        under = low - small  # the top of the author's field
+        under = top_of_state - 2.0  # how far up the foot of the page reaches
+        if P.get('author', '').strip():
+            en_by = self.wrapped(self.BOLD, P['author'], (14, 13, 12, 11, 10), 126, 1)[0]
+            out += self.plain(en_by, MID, top_of_state - 6.0)
+            under = top_of_state - 6.0 - en_by.rise - 6.6
+        if P.get('author_ar', '').strip():  # a book without a named author has no field for one
+            low, small = under, self.BY_TALL
+            mid, up = low - small / 2, low - small  # the field of the author: its middle line and its top
+            word = Line(self.NASKH, 'تَأْلِيفُ', 12)
+            by, base = self.author_name(P['author_ar'], mid, small, word, up + 3.4 + word.height)
+            out += self.tinted(oblong(MID, mid, self.BY, small / 2, 2.6), MID, mid, self.BY - 2, small * 0.7, 'url(#sweep)', 0.6)
+            out += f'<path d="{oblong(MID, mid, self.BY - 2, small / 2 - 1.9, 2.6)}" fill="none" stroke="{GOLD}" stroke-width=".2"/>'
+            for s in (-1, 1):
+                out += f'<path d="{star(MID + s * (self.BY + 3.2), mid, 1.7, 1.05, 8)}" fill="{GOLD}"/>'
+            out += f'<path d="{word.path(MID, up + 3.4 + word.rise)}" fill="{CREAM}" opacity=".9"/>'
+            out += self.gold(by, MID, base)
+            under = up
 
         # between the two fields: the English name of the book, and what the book is
         over = self.TOP + tall + 7.5

@@ -1,7 +1,7 @@
 {
   "name": "arabic-reviewed-translation",
   "displayName": "Arabic Reviewed Translation Pipeline",
-  "version": "1.7.0",
+  "version": "1.7.1",
   "description": "Translates Arabic books and scans into English, checks the quotations in Shamela, and gives a working PDF and an Excel of word choices that people review together.",
   "author": {
     "name": "Ahmed"

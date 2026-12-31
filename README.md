@@ -42,7 +42,7 @@ A sharp photo or a scan at 300 dpi is best. In a test with printed pages that we
 
 ![The front page of a translation, black and gold, with the title in Arabic and in English](front.png)
 
-The PDF and the Word file open with the same front page: black and gold, with the title and the author in Arabic and in English. The Arabic title is drawn from the outlines of the letters in the Amiri typeface and given a gold finish, so it looks the same in every program. It is a typeface and not the hand of a calligrapher. If you own a thuluth font, attach the font file and say that it is for the title, and the front page is drawn with it. You can also name another colour for the field behind the title.
+The PDF and the Word file open with the same front page: black and gold, with the title and the author in Arabic and in English. The Arabic title is drawn from the outlines of the letters in the Amiri typeface and given a gold finish, so it looks the same in every program. Every vowel sign is set by its own letter, and the names keep clear room to the rims of their fields. It is a typeface and not the hand of a calligrapher. If you own a thuluth font, attach the font file and say that it is for the title, and the front page is drawn with it. You can also name another colour for the field behind the title.
 
 ## English that reads as English
 

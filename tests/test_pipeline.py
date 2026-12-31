@@ -802,6 +802,9 @@ def test_the_title_can_stand_in_a_font_of_the_person(started):
     shutil.copy(SKILL / 'fonts' / 'ScheherazadeNew_700Bold.ttf', to / 'mine.ttf')
     own = front_page(Book(str(to)).cfg, '', fonts, str(to))
     assert own != usual and own.startswith('<svg')
+    from core.cover import Front
+
+    assert Front(Book(str(to)).cfg, '', fonts, str(to)).amiri is False  # its vowel signs stay where its maker put them
     (to / 'mine.ttf').write_bytes(b'this is not a font')
     assert front_page(Book(str(to)).cfg, '', fonts, str(to)) == usual  # a file that cannot be used: Amiri
 
@@ -851,3 +854,69 @@ def test_plain_english_is_counted(started):
     # a verse or a hadith may open as its Arabic opens
     hadith = point(lambda t: t.replace('en: “Actions are only', 'en: “And indeed actions are only', 1))
     assert not hadith.finds
+
+
+# ---------------------------------------------------------------- version 1.7.1: the signs and the room on the front page
+def test_every_vowel_sign_sits_by_its_letter():
+    from fontTools.pens.boundsPen import BoundsPen
+
+    from core import letters
+
+    amiri = str(SKILL / 'fonts' / 'Amiri_700Bold.ttf')
+    F = letters.font(amiri)
+
+    def signs(text, seat):
+        """[(lowest point, highest point)] of every vowel sign, in the units of the font, from left to right"""
+        out = []
+        for name, _, y in letters.Line(amiri, text, 40, seat=seat).shaped:
+            if name in F.marks:
+                b = BoundsPen(F.shapes)
+                F.shapes[name].draw(b)
+                out.append((b.bounds[1] + y, b.bounds[3] + y))
+        return out
+
+    # the font hangs the damma of a low meem as high as it would stand over an alif. Seated, it comes down to the meem
+    assert signs('مُ', False)[0][0] > 800 and 400 < signs('مُ', True)[0][0] < 500
+    # over the tall stem of a lam it stays over the stem
+    assert signs('لُمْ', True)[-1][0] > 780
+    # a kasra under a letter that stands on the line comes up to it
+    assert signs('دِ', False)[0][1] < -280 and -200 < signs('دِ', True)[0][1] < -100
+    # the name of Allah, which the font draws as one shape with its signs, is left as it is
+    for before, after in zip(signs('اللَّهِ', False), signs('اللَّهِ', True)):
+        assert abs(before[0] - after[0]) < 30
+    # signs that stand side by side stay side by side, and none is left hanging far over the word
+    row = [x for x in signs('مُحَمَّدِ', True) if x[0] > 0]
+    assert len(row) == 4 and max(top for _, top in row) < 1200 and min(low for low, _ in row) > 450
+    # the line is lower for it, so a title can be set larger
+    assert letters.Line(amiri, 'الْإِعْلَامُ', 40, seat=True).height < letters.Line(amiri, 'الْإِعْلَامُ', 40).height + 0.01
+
+
+def test_the_name_of_the_author_keeps_clear_of_its_field(started):
+    from core.book import Book
+    from core.cover import Front, front_page
+    from core.letters import Line
+
+    cfg = Book(str(put_text(started))).cfg
+    fonts = str(SKILL / 'fonts')
+    front = Front(cfg, '', fonts)
+    word = Line(front.NASKH, 'تَأْلِيفُ', 12)
+    mid, small = 100.0, front.BY_TALL
+    under = mid - small / 2 + 3.4 + word.height  # where the ink of the small word ends
+    a, b = front.BY - 2, small / 2 - 1.9  # the inner line of the field
+    short = 'عَبْدِ الْعَزِيزِ بْنِ مَرْزُوقٍ الطَّرِيفِيِّ'
+    long = 'أَبِي عَبْدِ اللَّهِ مُحَمَّدِ بْنِ إِسْمَاعِيلَ بْنِ إِبْرَاهِيمَ الْبُخَارِيِّ'
+    size = {}
+    for name in (short, long):
+        line, base = front.author_name(name, mid, small, word, under)
+        size[name] = line.size
+        for x, top, foot in line.columns():
+            half = b * (1 - min(1.0, abs(x) / a) ** 2.6) ** (1 / 2.6)
+            assert mid - half < base - top and base - foot < mid + half, 'the name touches the rim of its field'
+            if abs(x) <= word.width / 2:
+                assert base - top > under + 1, 'the name touches the small word over it'
+    assert size[long] < size[short]
+    # a book that names no author has a front page without that field
+    whole = front_page(cfg, '', fonts)
+    cfg['people']['author'] = cfg['people']['author_ar'] = ''
+    bare = front_page(cfg, '', fonts)
+    assert bare.startswith('<svg') and len(bare) < len(whole)
