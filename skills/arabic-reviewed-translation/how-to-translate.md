@@ -84,10 +84,10 @@ One file for each chapter in the folder `text`, named so that they sort in order
     ar: ما نعبدهم إلا ليقربونا إلى الله زلفى
     en: “We worship them only so that they may bring us nearer to Allah.”
 
-- The number after `p` is the number of the picture, and it is the page on which the passage begins.
-- Kinds of passage: `chapter`, `section` (a heading inside a chapter), `item` (a small heading), `body` (an ordinary paragraph), `matn` (words of the text that the book explains, with `who:` for the line before it), `ayah` (a verse on its own line, with `q: surah:verse`, or `53:3-4` with `*` between the verses in the Arabic), `hadith`, `saying` (a quotation from a scholar), `footnote` (with `id: 1`), `date`, `ornament` (the sign at the end of the book, with no other line).
+- The number after `p` is the number of the picture, and it is the page on which the passage begins. If a passage runs on to the next page and no passage begins there, name both pages: `[body p30-31]`. A page that is named nowhere counts as not translated.
+- Kinds of passage: `chapter`, `section` (a heading inside a chapter), `item` (a small heading), `body` (an ordinary paragraph), `matn` (words of the text that the book explains, with `who:` for the line before it), `ayah` (a verse on its own line, with `q: surah:verse`, or `53:3-4` with `*` between the verses in the Arabic), `hadith`, `saying` (a quotation from a scholar), `footnote` (with `id: 1`, the number that the page prints), `date`, `ornament` (the sign at the end of the book, with no other line).
 - A verse, hadith or saying of a few words in the middle of a sentence stays inside its paragraph. A verse inside Arabic text is written `﴿39:3|the wording﴾`.
-- In the English: `*italics*`, `**bold lead words**`, `^^First:^^` for coloured lead words, `[[small reference]]`, `{{fn:1}}` where the Arabic has the mark of footnote 1.
+- In the English: `*italics*`, `**bold lead words**`, `^^First:^^` for coloured lead words, `[[small reference]]`, `{{fn:1}}` where the Arabic has the mark of footnote 1. Keep the numbers of the print, although every page begins again with 1: the marks and the footnotes are paired in their order, the first `{{fn:1}}` of the book with the first footnote that has `id: 1`. So write the footnotes of a page after the passages of that page.
 - `show:` gives the Arabic to print, only where it has to differ from `ar:`.
 
 ## 4. The questions

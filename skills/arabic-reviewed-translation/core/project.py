@@ -58,7 +58,7 @@ def progress(b):
     """-> first and last page of the book, the pages that are done (translated, or with nothing on them), the next page"""
     c = b.cfg['scan']
     first, last = c['first_page'], c['last_page']
-    done = {x.page for x in b.blocks()} | set(c.get('no_text', []))
+    done = b.covered() | set(c.get('no_text', []))
     done = {n for n in done if first <= n <= last}
     return first, last, done, max(done, default=first - 1) + 1
 

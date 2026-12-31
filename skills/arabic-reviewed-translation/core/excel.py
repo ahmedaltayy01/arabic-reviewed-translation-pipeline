@@ -26,7 +26,7 @@ from openpyxl.worksheet.datavalidation import DataValidation
 from openpyxl.worksheet.hyperlink import Hyperlink
 
 from .arabic import norm, strip
-from .book import clean
+from .book import clean, form_of
 from .decisions import A_DATE, cut, say_, spot, understand
 
 DECISIONS, GLOSSARY = 'Review decisions', 'Glossary'
@@ -323,7 +323,7 @@ def write_glossary(ws, hidden, book, where, title):
     first = s.row
     B = [b for b in book.blocks() if b.ar and b.en]
     for g in book.glossary():
-        form = re.compile(g['forms'] or re.escape(norm(g['ar'])))
+        form = re.compile(form_of(g))
         H = [(b, len(form.findall(norm(b.ar)))) for b in B]
         H = [(b, k) for b, k in H if k]
         if not H:
@@ -391,14 +391,17 @@ def table(wb, names, title):
     return out
 
 
-def read(path, unfinished=False):
+def read(path):
     """what people filled in ->
     decisions {key: [(who, answer, note)]}, corrections of whole passages (sheets of the first version),
-    words [(Arabic, English, who, note)], anything else [(page, words now, words wanted, who, note)], number of cells"""
+    words [(Arabic, English, who, note)], anything else [(page, words now, words wanted, who, note)], number of cells,
+    the keys of the questions that were left quite empty, and {key: the suggestions as this sheet shows them}.
+    A cell that is empty is no answer. What it means is decided when all sheets are read: see answers_from_sheets"""
     wb = load_workbook(path, data_only=True)
     known = [list(r) for r in wb['engine'].iter_rows(min_row=2, values_only=True)]
     Q = {int(r[1]): r for r in known if r[0] == 'choice'}
     decisions, corrections, words, other, count = {}, {}, [], [], 0
+    blank, shown = set(), {}
 
     rest = False
     for row in table(wb, (DECISIONS, 'Choices'), CHOICE):
@@ -413,9 +416,13 @@ def read(path, unfinished=False):
         if not no.isdigit() or int(no) not in Q:
             continue
         q = Q[int(no)]
+        shown[q[2]] = [str(x) for x in q[4 : 4 + int(q[3])]]
         count += bool(choice)
+        if not choice and not note and not name:
+            blank.add(q[2])
+            continue
         if not choice:
-            answer = '?' if note else '' if unfinished and not name else '1'
+            answer = '?' if note else '1'  # a name alone: this person agrees with the suggestion
         else:
             answer = understand(choice, q[4 : 4 + int(q[3])])
             if answer == '?' and not note and same(choice) != same(UNSURE):
@@ -436,7 +443,7 @@ def read(path, unfinished=False):
         if key and (new or note):
             corrections.setdefault(key, []).append((name or 'the reader', new, note))
             count += 1
-    return decisions, corrections, words, other, count
+    return decisions, corrections, words, other, count, blank, shown
 
 
 # ---------------------------------------------------------------- a list of the quotations, for people who want one

@@ -619,3 +619,148 @@ def test_two_books_with_the_same_short_name_are_kept_apart(reviewed):
     settings.write_text(settings.read_text(encoding='utf-8').replace('en = "', 'en = "Another ', 1), encoding='utf-8')
     said = engine(reviewed, 'answer', sheet(reviewed), '--unfinished')
     assert (reviewed / 'books' / 'print-2').exists() and 'print-2' in said
+
+
+# ---------------------------------------------------------------- version 1.6: faults found in an audit
+def fill(source, to, name, answers):
+    """a copy of the sheet in which one person answered some questions: {number: answer}"""
+    wb = load_workbook(source, rich_text=True)
+    ws = wb['Review decisions']
+    head, first = cells(ws, 'Your choice')
+    for r in range(first, ws.max_row + 1):
+        no = ws.cell(r, 1).value
+        if isinstance(no, int) and no in answers:
+            ws.cell(r, head['Your choice']).value = answers[no]
+            ws.cell(r, head['Name']).value = name
+    wb.save(to)
+    return to
+
+
+def options(folder):
+    """{number of a question: its suggestions} for the questions that have more than one"""
+    rows = load_workbook(sheet(folder))['engine'].iter_rows(values_only=True)
+    return {r[1]: list(r[4 : 4 + r[3]]) for r in rows if r[0] == 'choice' and r[3] > 1}
+
+
+def all_text(folder, book='print'):
+    return ''.join(f.read_text(encoding='utf-8') for f in sorted((folder / 'books' / book / 'text').glob('*.txt')))
+
+
+def with_footnotes(t):
+    """footnote 1 on page 1 and footnote 1 again on page 2, as a printed book numbers them"""
+    t = t.replace('en: From the Commander of the Believers,', 'en: From the Commander of the Believers{{fn:1}},', 1)
+    t = t.replace('en: From Abū Hurayrah,', 'en: From Abū Hurayrah{{fn:1}},', 1)
+    at = t.index('[chapter p2]')
+    one = '[footnote p1]\nid: 1\nar: حاشية الصفحة الأولى\nen: NOTEONE of the first page.\n\n'
+    return t[:at] + one + t[at:] + '\n[footnote p2]\nid: 1\nar: حاشية الصفحة الثانية\nen: NOTETWO of the second page.\n'
+
+
+def test_footnotes_begin_again_on_every_page(started):
+    book = put_text(started, change=with_footnotes)
+    assert 'footnote' not in engine(started, 'check', 'print')
+    engine(started, 'build', 'print')
+    pdf = subprocess.run(['pdftotext', book / 'output' / 'print.pdf', '-'], capture_output=True, text=True).stdout
+    assert pdf.index('Commander') < pdf.index('NOTEONE') < pdf.index('Hurayrah') < pdf.index('NOTETWO')
+    notes = zipfile.ZipFile(book / 'output' / 'print.docx').read('word/footnotes.xml').decode()
+    assert notes.index('NOTEONE') < notes.index('NOTETWO')
+
+
+def test_a_footnote_without_its_mark_is_named(started):
+    put_text(started, change=lambda t: with_footnotes(t).replace('Abū Hurayrah{{fn:1}}', 'Abū Hurayrah', 1))
+    assert 'footnote 1 of page 2 has no mark in the text' in engine(started, 'check', 'print')
+    put_text(started, change=lambda t: with_footnotes(t).replace('[footnote p2]\nid: 1', '[body p2]', 1))
+    assert 'no footnote with id 1 is left for it' in engine(started, 'check', 'print')
+
+
+def test_an_empty_cell_is_no_vote(reviewed):
+    (one, first), (two, second) = list(options(reviewed).items())[:2]
+    fill(sheet(reviewed), reviewed / 'omar.xlsx', 'Omar', {one: first[1]})
+    fill(sheet(reviewed), reviewed / 'yusuf.xlsx', 'Yusuf', {two: second[1]})
+    said = engine(reviewed, 'answer', 'omar.xlsx', 'yusuf.xlsx')
+    assert 'still open' not in said and '(Omar)' in said and '(Yusuf)' in said
+    assert first[1] in all_text(reviewed) and second[1] in all_text(reviewed)
+
+
+def test_people_who_really_differ_still_leave_it_open(reviewed):
+    no, shown = next(iter(options(reviewed).items()))
+    fill(sheet(reviewed), reviewed / 'omar.xlsx', 'Omar', {no: shown[1]})
+    fill(sheet(reviewed), reviewed / 'yusuf.xlsx', 'Yusuf', {no: shown[0]})  # he picked the first suggestion himself
+    assert f'still open: No. {no}' in engine(reviewed, 'answer', 'omar.xlsx', 'yusuf.xlsx')
+
+
+def test_a_later_answer_that_differs_is_reported(reviewed):
+    no, shown = next((k, v) for k, v in options(reviewed).items() if len(v) > 2)
+    fill(sheet(reviewed), reviewed / 'omar.xlsx', 'Omar', {no: shown[1]})
+    fill(sheet(reviewed), reviewed / 'yusuf.xlsx', 'Yusuf', {no: shown[2]})
+    fill(sheet(reviewed), reviewed / 'bilal.xlsx', 'Bilal', {no: shown[1]})
+    engine(reviewed, 'answer', 'omar.xlsx')
+    said = engine(reviewed, 'answer', 'yusuf.xlsx')
+    assert f'No. {no} was settled' in said and 'by Omar' in said and f'Yusuf: “{shown[2]}”' in said
+    assert shown[1] in all_text(reviewed)  # the text stays as it was decided first
+    assert 'was settled' not in engine(reviewed, 'answer', 'bilal.xlsx')  # the same answer again is no news
+
+
+def test_an_answer_survives_a_repair_of_the_arabic(reviewed):
+    no, shown = next(iter(options(reviewed).items()))
+    fill(sheet(reviewed), reviewed / 'old.xlsx', 'Omar', {no: shown[1]})
+    file = next((reviewed / 'books' / 'print' / 'text').glob('*.txt'))
+    text = file.read_text(encoding='utf-8')
+    block = next(b for b in text.split('\n\n') if f'used: {shown[0]}' in b)
+    arabic = next(line for line in block.split('\n') if line.startswith('ar: '))
+    file.write_text(text.replace(arabic, arabic + ' وكلمة', 1), encoding='utf-8')  # a word was added to the Arabic
+    said = engine(reviewed, 'answer', 'old.xlsx')
+    assert '(Omar)' in said and f'en: ' in all_text(reviewed) and shown[1] in all_text(reviewed)
+
+
+def test_an_answer_that_fits_nowhere_is_not_lost_in_silence(reviewed):
+    no, shown = next(iter(options(reviewed).items()))
+    fill(sheet(reviewed), reviewed / 'old.xlsx', 'Omar', {no: shown[1]})
+    file = next((reviewed / 'books' / 'print' / 'text').glob('*.txt'))
+    text = file.read_text(encoding='utf-8')
+    assert shown[0] in text
+    file.write_text(text.replace(shown[0], shown[0].upper()), encoding='utf-8')  # the English of the question changed
+    said = engine(reviewed, 'answer', 'old.xlsx')
+    assert 'An answer was not used' in said and f'Omar: “{shown[1]}”' in said
+
+
+def test_a_page_that_only_continues_a_passage(started):
+    def one_passage_over_two_pages(t):
+        t = re.sub(r' p2\]', ' p1]', t)
+        return t.replace('[body p1]', '[body p1-2]', 1)
+
+    put_text(started, change=lambda t: re.sub(r' p2\]', ' p1]', t))
+    assert 'translated up to page 1,' in engine(started, 'status', 'print')
+    put_text(started, change=one_passage_over_two_pages)
+    assert 'translated up to page 2,' in engine(started, 'status', 'print')
+    assert 'pages 1 to 2 of 2' in engine(started, 'check', 'print')
+
+
+def test_the_pages_of_a_passage_are_written_back():
+    from core.book import Block
+
+    assert Block('body', 12, {'ar': 'ا', 'en': 'a'}, [], '', 1, 13).text().startswith('[body p12-13]')
+    assert list(Block('body', 12, {}, [], '', 1, 14).pages) == [12, 13, 14]
+    assert Block('body', 12, {}, [], '', 1).text().startswith('[body p12]')
+
+
+def test_the_finished_word_file_has_no_working_glossary(reviewed, tmp_path_factory):
+    empty = tmp_path_factory.mktemp('finished')
+    engine(empty, 'answer', sheet(reviewed))
+    xml = zipfile.ZipFile(empty / 'books' / 'print' / 'output' / 'print.docx').read('word/document.xml').decode()
+    assert 'Working Glossary' not in xml and 'The First Hadith' in xml
+
+
+def test_small_faults():
+    from core.book import Flag, form_of
+
+    f = Flag.parse('? A | كلمة | used: word | ask: Which one? | why: the dictionary has both | see 3/15')
+    assert f.why == 'the dictionary has both / see 3/15' and f.ask == 'Which one?'
+    with pytest.raises(ValueError):
+        Flag.parse('? A | كلمة | used: word | something else')
+    two = re.compile(form_of({'ar': 'السلف / السلفي', 'forms': ''}))
+    assert two.search('قال السلف') and two.search('هذا السلفي') and not two.search('الخلف')
+    assert form_of({'ar': 'x', 'forms': 'abc'}) == 'abc'
+
+
+def test_an_answer_in_the_chat_needs_its_sign(reviewed):
+    assert 'was not understood: 12' in engine(reviewed, 'answer', 'print', '12', fails=True)

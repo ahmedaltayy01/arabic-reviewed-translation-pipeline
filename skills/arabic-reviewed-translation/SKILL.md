@@ -63,7 +63,7 @@ If nearly every page is poor, or whole lines cannot be read, say so after the fi
 ## Special cases
 
 - **Only a short text is to be translated,** a paragraph or a page, and no book is wanted. Translate it in the chat by the rules in `how-to-translate.md`, look its quotations up with `find`, and ask only what changes the meaning. No files.
-- **The Excel arrives in a new chat.** It holds the whole book, so nothing else is needed: run `answer FILE.xlsx`. Several people may have filled in copies of their own. Give all of them in one line. Where the answers differ, the question stays open.
+- **The Excel arrives in a new chat.** It holds the whole book, so nothing else is needed: run `answer FILE.xlsx`. Several people may have filled in copies of their own, each a part of it. Give all of them in one line. An empty cell is no opinion, so only real answers can differ, and where they do, the question stays open. If a copy comes later and differs from what was decided, or answers a question that has changed since, `answer` says so. Tell the person in a sentence, so that nobody loses an answer without knowing.
 - **The person says that the Excel is not finished yet** and wants the answers so far used: add `--unfinished`. Empty cells then stay open. Otherwise an empty cell means that the suggestion is right.
 - **Only the files are to be made again,** for example after an update of this skill: `answer FILE.xlsx --unfinished` with the last Excel. It keeps every answer and makes both files anew.
 - **More pages are to be translated in a new chat.** Ask for the Excel and the Arabic file, and run `start FILE.xlsx BOOK.pdf`.

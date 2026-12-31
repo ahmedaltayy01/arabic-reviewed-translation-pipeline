@@ -11,7 +11,7 @@ from openpyxl.cell.rich_text import CellRichText, TextBlock
 from openpyxl.cell.text import InlineFont
 
 from .arabic import norm
-from .book import OPEN, clean, without_marks
+from .book import OPEN, clean, form_of, without_marks
 
 HISTORY = ['no', 'key', 'level', 'answer', 'who', 'remark', 'date']
 WORK = ['block', 'scope', 'ar', 'what']
@@ -265,13 +265,22 @@ class Answers:
                 f.why += f' The passage was written again by {who}, {self.today}.'
         self.settled.append(f'passage {b.id}: new English by {who}')
 
-    def decide(self, decisions):
-        """decisions {key: [(who, answer, note)]}. An answer is the number of a suggestion, own words, or ?"""
+    def decide(self, decisions, shown=None, nobody=()):
+        """decisions {key: [(who, answer, note)]}. An answer is the number of a suggestion, own words, or ?
+        shown: {key: the suggestions as the sheet shows them}. nobody: keys that no person answered, where the
+        suggestion is simply kept"""
+        shown = shown or {}
         Q = {q.key: q for q in questions(self.book)}
+        before = {r['key']: r for r in self.history}
         for key, L in decisions.items():
             q = Q.get(key)
+            if not q and key in nobody:
+                continue  # it is not open any more, and nobody says anything about it
+            if not q:  # the passage was changed after the sheet was made, or the question is settled already
+                q = self.same_question(shown.get(key), Q, decisions)
             if not q:
-                continue  # answered before
+                self.too_late(L, before.get(key), shown.get(key))
+                continue
             answers = {a for _, a, _ in L}
             said = '; '.join(
                 who + (' is not sure' if a == '?' else f' chose {a}') + (f': {note}' if note else '')
@@ -289,6 +298,40 @@ class Answers:
                 self.leave_open(q, said + ' (there is no such suggestion)')
                 continue
             self.settle(q, number, answer, L)
+
+    @staticmethod
+    def same_question(options, Q, decisions):
+        """the open question that has just these suggestions, if there is exactly one. A sheet goes on fitting when
+        only the Arabic around a question was repaired since it was made"""
+        if not options:
+            return None
+        same = [
+            q
+            for q in Q.values()
+            if q.key not in decisions and [clean(q.items[0][1].used)] + [say_(o) for o in q.options] == list(options)
+        ]
+        return same[0] if len(same) == 1 else None
+
+    def too_late(self, L, row, options):
+        """an answer for a question that is not open: nobody may lose their answer without being told"""
+        words = lambda a: options[int(a) - 1] if options and re.fullmatch(r'[1-9]', a) and int(a) <= len(options) else a
+        answers = {a for _, a, _ in L}
+        said = '; '.join(f'{who}: “{words(a)}”' + (f' ({note})' if note else '') for who, a, note in L)
+        if row:
+            if answers == {row['answer']}:
+                return  # the same as what was decided
+            self.messages.append(
+                f'No. {row["no"]} was settled on {row["date"]} by {row["who"]} as “{words(row["answer"])}”. Now there is '
+                f'another answer, {said}. The text was left as it is. Tell the person that the two differ, and ask '
+                'which one should stand'
+            )
+        elif answers - {'1'}:
+            about = f' It was about the words “{options[0]}”.' if options else ''
+            self.messages.append(
+                f'An answer was not used, because its question is not in the book any more: {said}.{about} The passage '
+                'has changed since this Excel was made. Look whether the same place is still open under another number, '
+                'and tell the person what happened to the answer'
+            )
 
     def leave_open(self, q, said):
         self.not_settled[q.key] = said
@@ -476,7 +519,7 @@ def places(book, t):
     home = next((b for b in B if b.id == t['block']), None)
     if t['scope'] == 'word':
         g = next((g for g in book.glossary() if g['ar'] == t['ar']), None)
-        form = (g and g['forms']) or re.escape(norm(t['ar']))
+        form = form_of(g or {'ar': t['ar']})
         return [b for b in B if re.search(form, norm(b.ar))]
     if t['scope'] == 'block' or not home:
         return [home] if home else []
@@ -484,6 +527,6 @@ def places(book, t):
         chapter = next(c for c in book.chapters if home in c.blocks)
         return [b for b in chapter.blocks if b.en]
     ar = norm(t.get('ar', ''))
-    forms = [g['forms'] or norm(g['ar']) for g in book.glossary()]
+    forms = [form_of(g) for g in book.glossary()]
     forms = [f for f in forms if re.search(f, ar)]
     return [b for b in B if any(re.search(f, norm(b.ar)) for f in forms)] if forms else B

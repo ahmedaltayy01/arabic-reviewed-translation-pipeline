@@ -6,7 +6,7 @@ import re
 
 from . import ornament as O
 from .arabic import norm, strip
-from .book import clean
+from .book import NOTE_MARK, clean
 from .fit import EM, HIGH, MM, Fit
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -21,7 +21,7 @@ class Pdf:
         self.ask = questions or {}
         self.page_of = {}
         self.M = c['design'].get('colour', '#A8258F')
-        self.notes = {b.f['id']: b for b in book.blocks() if b.type == 'footnote'}
+        self.notes = {str(n.serial): n for n in book.notes}  # by the number that Book.linked puts in place of a mark
         self.drawn = {}
         self.css = self.style()
         self.fit = Fit(book)
@@ -50,7 +50,8 @@ class Pdf:
             n = self.notes[m[1]]
             return f'<span class="fnt">{self.en(self.marked(n)["en"])}</span>'
 
-        return re.sub(r'\{\{fn:(\w+)\}\}', fn, t)
+        # a mark that was never tied to a footnote (in a contents line, or one whose footnote is missing) is not printed
+        return re.sub(r'\{\{fn:\w+\}\}', '', NOTE_MARK.sub(fn, t))
 
     def seen(self, n):
         self.page_of[n] = self.page_of.get(n, 0) + 1
@@ -64,7 +65,7 @@ class Pdf:
                 if used in out[k]:
                     out[k] = out[k].replace(used, f'\ue000{n}{l}\ue001{used}\ue002', 1)
                     break
-        return out
+        return {k: self.b.linked(b, k, v) for k, v in out.items()}
 
     def verse(self, ref, typed):
         u = self.q.uthmani(ref, typed)

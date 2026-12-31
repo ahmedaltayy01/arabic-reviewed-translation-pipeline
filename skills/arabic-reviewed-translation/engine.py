@@ -117,7 +117,7 @@ def add(args):
         sys.exit(str(e))
     b = open_book(args[0])
     prepare(b, numbers)
-    done = [x for x in b.blocks() if x.page in numbers]
+    done = [x for x in b.blocks() if set(x.pages) & set(numbers)]
     if done:  # a clearer picture of a page that is translated already
         steps = [
             f'Look at the new picture of page {listed(numbers)} and compare it word by word with the text: '
@@ -407,10 +407,16 @@ def review(args):
 
 
 def answers_from_sheets(files, unfinished):
-    """-> book, decisions, corrections, words of the glossary, anything else"""
+    """-> book, decisions, corrections, words of the glossary, anything else, the suggestions as the sheets show them,
+    and the keys that nobody answered.
+
+    Several people can fill in copies of one sheet, each a part of it. So an empty cell is no vote: where somebody
+    answered, the answers count, and the people who left the cell empty do not stand against them. A cell that
+    everybody left empty means that the suggestion is right, unless the sheets are not finished yet"""
     from core import excel
 
     b, decisions, corrections, words, other = None, {}, {}, [], []
+    empty, shown = set(), {}
     for file in files:
         if not os.path.exists(file):
             sys.exit(f'This file was not found: {file}')
@@ -422,14 +428,19 @@ def answers_from_sheets(files, unfinished):
             sys.exit(
                 f'{os.path.basename(file)} is not a sheet of this pipeline. Ask for the Excel that ends in -review.xlsx'
             )
-        d, c, w, o, cells = excel.read(file, unfinished)
+        d, c, w, o, cells, blank, options = excel.read(file)
         print(f'{os.path.basename(file)}: {count(cells, "cell")} filled in')
+        empty |= blank
+        shown |= options
         for total, one in ((decisions, d), (corrections, c)):
             for k, v in one.items():
                 total.setdefault(k, []).extend(v)
         words += w
         other += o
-    return b, decisions, corrections, words, other
+    nobody = set() if unfinished else empty - set(decisions)
+    for key in nobody:
+        decisions[key] = [('the reader', '1', '')]
+    return b, decisions, corrections, words, other, shown, nobody
 
 
 def answers_from_chat(b, args):
@@ -441,7 +452,7 @@ def answers_from_chat(b, args):
     keep_rest = len(given) < len(args)
     said = {}
     for x in given:
-        m = re.fullmatch(r'(\d+)\s*[=:]?\s*(.+?)', x.strip(), re.S)
+        m = re.fullmatch(r'(\d+)\s*[=:]\s*(.+?)', x.strip(), re.S)
         if not m or int(m[1]) not in Q:
             numbers = ', '.join(map(str, sorted(Q)))
             sys.exit(f'This answer was not understood: {x}. Write 3=2, 5=? or 7="own words". Open are: {numbers}')
@@ -461,8 +472,9 @@ def answer(args):
     unfinished = '--unfinished' in args
     args = [x for x in args if x != '--unfinished']
     sheets = [x for x in args if x.lower().endswith('.xlsx')]
+    shown, nobody = {}, set()
     if sheets:
-        b, decisions, corrections, words, other = answers_from_sheets(sheets, unfinished)
+        b, decisions, corrections, words, other, shown, nobody = answers_from_sheets(sheets, unfinished)
     else:
         b = open_book(args[0])
         decisions, corrections, words, other = answers_from_chat(b, args[1:]), {}, [], []
@@ -472,7 +484,7 @@ def answer(args):
     work, messages = change_words(b, words, other)
     a = Answers(b, work)
     a.correct(corrections)
-    a.decide(decisions)
+    a.decide(decisions, shown, nobody)
     a.save()
     for line in a.messages + messages:
         print('  ' + line)

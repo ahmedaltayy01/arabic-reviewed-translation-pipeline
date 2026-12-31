@@ -1,4 +1,4 @@
-"""The Word file: the working copy, with the questions as comments and the glossary at the end."""
+"""The Word file of the finished book. It can also carry the questions as comments (levels), which the engine does not use now."""
 
 import io
 import os
@@ -17,7 +17,7 @@ from docx.shared import Mm, Pt, RGBColor
 
 from . import ornament as O
 from .arabic import strip
-from .book import clean
+from .book import NOTE_MARK, clean
 from .fit import Fit
 from .pdf import contents
 
@@ -39,7 +39,7 @@ class Word:
         self.b, self.q, self.names, self.levels, self.pages = book, quran, names, levels, pages or {}
         self.M = book.cfg['design'].get('colour', '#A8258F').lstrip('#')
         self.K = '1A1A1A'
-        self.notes = {b.f['id']: b for b in book.blocks() if b.type == 'footnote'}
+        self.notes = {str(n.serial): n for n in book.notes}  # by the number that Book.linked puts in place of a mark
         self.used_notes = []
         self.bm = 0
         self.ncom = 0
@@ -79,7 +79,7 @@ class Word:
         """English with marks -> [(text, format)]"""
         out = []
         st = dict(base)
-        for tok in re.split(r'(\*\*|\^\^|\*|\[\[.*?\]\]|\{\{fn:\w+\}\}|\s?ﷺ)', t):
+        for tok in re.split(r'(\*\*|\^\^|\*|\[\[.*?\]\]|\{\{fn:\w+\}\}|' + NOTE_MARK.pattern.replace('(', '').replace(')', '') + r'|\s?ﷺ)', t):
             if not tok:
                 continue
             if tok == '**':
@@ -92,8 +92,10 @@ class Word:
                 st['italic'] = not st.get('italic', False)
             elif tok.startswith('[['):
                 out.append(('[' + tok[2:-2].replace('-', '\u2011').replace(' ', '\u00a0') + ']', {'size': 9}))
+            elif NOTE_MARK.fullmatch(tok):
+                out.append((tok[1:-1], {'fn': 1}))
             elif tok.startswith('{{fn:'):
-                out.append((tok[5:-2], {'fn': 1}))
+                continue  # a mark that is not tied to a footnote
             elif 'ﷺ' in tok:
                 out.append((' ﷺ', {'font': AR, 'size': 14}))
             else:
@@ -144,7 +146,7 @@ class Word:
     def comment(self, rs, fl):
         c = self.doc.add_comment(runs=[rs[0], rs[-1]], text='', author='Translator', initials='TR')
         self.ncom += 1
-        lab = {'A': 'Please decide.', 'B': 'A second look.', 'C': 'For the record.', 'D': 'Decided.'}[fl.level]
+        lab = {'R': 'Hard to read.', 'A': 'Please decide.', 'B': 'A second look.', 'C': 'For the record.', 'D': 'Decided.'}[fl.level]
         L = (
             [f'{lab} {fl.ask}' if fl.ask else lab, f'Arabic: {fl.ar}', f'Used here: {clean(fl.used)}']
             + ([f'Or: {clean(fl.alt.split("=>")[0])}'] if fl.alt else [])
@@ -340,7 +342,7 @@ class Word:
     def block(self, b):
         a = b.printed
         t = b.type
-        e = b.en
+        e, who, sub = (self.b.linked(b, k) for k in ('en', 'who', 'sub'))
         fl = [x for x in b.flags if x.level in self.levels]
         first = None
 
@@ -354,7 +356,7 @@ class Word:
             return q
 
         if t == 'body':
-            first = self.p(first=7, after=5.5, line=16.6, keep=e.rstrip().endswith(':'))
+            first = self.p(first=7, after=5.5, line=16.6, keep=b.en.rstrip().endswith(':'))
             self.en(first, e, fl)
         elif t == 'ayah':
             ref = b.q or self.auto(a)
@@ -370,7 +372,7 @@ class Word:
             first = self.p(A.LEFT, 3, 1.5, keep=True)
             if b.who:
                 self.run(first, '● ', size=8, color=self.M)
-                self.en(first, b.who, [x for x in fl if clean(x.used) in clean(b.who)], bold=True)
+                self.en(first, who, [x for x in fl if clean(x.used) in clean(b.who)], bold=True)
                 fl = [x for x in fl if clean(x.used) not in clean(b.who)]
             q = arab()
             self.ar(q, a, bold=True)
@@ -403,7 +405,7 @@ class Word:
                 self.en(q, e, [] if b.sub else fl, size=size, bold=True, color=self.K)
                 if b.sub:
                     q = self.p(A.CENTER, 0, foot, 17, ind=11, keep=True)
-                    self.en(q, b.sub, [x for x in fl if clean(x.used) in clean(b.sub)], size=12, italic=True)
+                    self.en(q, sub, [x for x in fl if clean(x.used) in clean(b.sub)], size=12, italic=True)
         elif t == 'section':
             X = self.set[b.id]
             first = self.p(line=15, keep=True)
@@ -604,30 +606,6 @@ class Word:
                     x.text = tx
                 r._r.append(x)
 
-    def gloss(self):
-        g = self.b.glossary()
-        if not g:
-            return
-        self.section('Working Glossary')
-        q = self.p(A.CENTER, 0, 8, keep=True, style='Heading 1')
-        self.run(q, 'Working Glossary', size=16.5, bold=True, color=self.M)
-        q = self.p(A.LEFT, 0, 8)
-        self.run(q, 'For the people working on the translation.', size=10.5)
-        t = self.doc.add_table(0, 2)
-        t.autofit = False
-        t.style = 'Table Grid'
-        for r in g:
-            c = t.add_row().cells
-            c[0].width = Mm(48)
-            c[1].width = Mm(78)
-            p = c[0].paragraphs[0]
-            pp = p._p.get_or_add_pPr()
-            pp.append(OE('w:bidi'))
-            self.ar(p, r['ar'], 14)
-            self.en(c[1].paragraphs[0], r['en'], size=10.5)
-            for x in c:
-                x.paragraphs[0].paragraph_format.space_after = Pt(0)
-
     def build(self, out):
         d = self.doc = Document()
         self.box = None
@@ -670,7 +648,6 @@ class Word:
         if self.rows:
             self.section('Contents')
             self.toc()
-        self.gloss()
         buf = io.BytesIO()
         d.save(buf)
         self.finish(buf, out)

@@ -19,7 +19,7 @@ In Claude Code: `/plugin install arabic-reviewed-translation --marketplace ahmed
 ## Use it
 
 1. **Upload the book.** Attach a PDF, or pictures of the pages, to a new chat and write "Translate this book." If it stops partway through a long book, write "go on".
-2. **Fill in the Excel.** You get a working PDF and an Excel with two parts. *Review decisions* has the doubtful words, with the same numbers as in the PDF and suggestions to pick from. *Glossary* has the words that are translated in the same way in the whole book. Leave a yellow cell empty if the English is right. You can share the Excel and fill it in together.
+2. **Fill in the Excel.** You get a working PDF and an Excel with two parts. *Review decisions* has the doubtful words, with the same numbers as in the PDF and suggestions to pick from. *Glossary* has the words that are translated in the same way in the whole book. Leave a yellow cell empty if the English is right. You can share the Excel and fill it in together: each person can do a part, because an empty cell counts as no opinion, and only real answers that differ leave a question open.
 3. **Upload the Excel.** The text is changed, and you get the final PDF and Word file. This works in any chat that has the skill, because the Excel holds the whole book.
 
 ## Checked in Shamela

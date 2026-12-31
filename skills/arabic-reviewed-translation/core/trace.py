@@ -1,8 +1,8 @@
 """Looks every quotation up in the book it was taken from, and remembers what was found in checks/quotations.csv.
 
 Shamela is asked first (core/shamela.py). Where it cannot be reached, the works in sources.csv of the book are searched.
-They come from OpenITI, an open corpus of classical Arabic books (https://github.com/OpenITI), are downloaded to cache/ and
-are not passed on with the book.
+They come from OpenITI, an open corpus of classical Arabic books (https://github.com/OpenITI), are downloaded once to
+books/.cache and are not passed on with a book.
 """
 
 import csv
@@ -155,9 +155,10 @@ def sources(book):
     if not os.path.exists(p):
         return {}
     out, online = {}, True
-    os.makedirs(book.path('cache'), exist_ok=True)
+    cache = os.path.join(os.path.dirname(book.dir), '.cache')  # one copy for all books that are worked on here
+    os.makedirs(cache, exist_ok=True)
     for r in csv.DictReader(open(p, encoding='utf-8-sig')):
-        f = book.path('cache', re.sub(r'\W+', '_', r['name']) + '.txt')
+        f = os.path.join(cache, re.sub(r'\W+', '_', r['name']) + '.txt')
         if not os.path.exists(f):
             if not online or not r['link'].startswith(SAFE):
                 continue

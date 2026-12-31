@@ -10,7 +10,7 @@ from collections import Counter, defaultdict
 from . import ocr
 from . import trace as tr
 from .arabic import norm, plain_words, words
-from .book import QUOTES, clean, verse_marks, without_marks
+from .book import FN, MARKED, QUOTES, clean, form_of, verse_marks, without_marks
 from .pdf import contents
 
 ND = str.maketrans('٠١٢٣٤٥٦٧٨٩', '0123456789')
@@ -78,7 +78,7 @@ class Audit:
 # ---------------------------------------------------------------- the checks, one function for each
 def coverage(audit):
     """every page has its text"""
-    book, B, c, have = audit.book, audit.passages, audit.book.cfg['scan'], {b.page for b in audit.passages}
+    book, B, c, have = audit.book, audit.passages, audit.book.cfg['scan'], audit.book.covered()
     p = audit.point(
         '01',
         'Every line of every printed page is there',
@@ -91,15 +91,21 @@ def coverage(audit):
         if n not in c.get('no_text', [])
     ]
     for b in B:
-        if not c['first_page'] <= b.page <= c['last_page']:
-            p.add(b, f'there is no page {b.page}. The pages are {c["first_page"]} to {c["last_page"]}', 'nopage')
+        for n in (b.page, b.pages[-1]):
+            if not c['first_page'] <= n <= c['last_page']:
+                p.add(b, f'there is no page {n}. The pages are {c["first_page"]} to {c["last_page"]}', 'nopage')
+                break
     bad = 0
     for n in want:
         f = ocr.missing_lines(book, n)
         if f is None:
             if n not in have:
                 bad += 1
-                p.add(None, f'no text for page {n}. Translate it, or put it into no_text in book.toml')
+                p.add(
+                    None,
+                    f'no text for page {n}. Translate it, or put it into no_text in book.toml. If the page only goes on '
+                    f'with a passage that began before it, write both pages into the head of that passage: [body p{n - 1}-{n}]',
+                )
         elif f:
             bad += 1
             [
@@ -163,7 +169,7 @@ def double_reading(audit):
         audit.quran,
         audit.passages,
         audit.book.cfg['scan'],
-        {b.page for b in audit.passages},
+        audit.book.covered(),
     )
     p = audit.point(
         '04',
@@ -229,7 +235,7 @@ def glossary(audit):
     G = [
         (
             g['ar'],
-            re.compile(g['forms'] or norm(g['ar'])),
+            re.compile(form_of(g)),
             [x.strip().lower() for x in re.split(r'[|/]', g['en'] + '|' + g['also']) if x.strip()],
         )
         for g in book.glossary()
@@ -423,14 +429,22 @@ def footnotes(audit):
         'a footnote lost, or one that the author did not write',
         'all footnotes',
     )
-    ref = [(b, x) for b in B for x in re.findall(r'\{\{fn:(\w+)\}\}', b.en)]
-    ids = {b.f.get('id') for b in B if b.type == 'footnote'}
-    for b, x in ref:
-        if x not in ids:
-            p.add(b, f'footnote {x} has no text', 'fn')
-    for x in ids - {x for _, x in ref}:
-        p.add(None, f'footnote {x} has no place in the text', 'fn')
-    p.result = f'{len(ids)} footnotes, {len(ref)} marks'
+    book = audit.book
+    marks = sum(len(FN.findall(b.f.get(k, ''))) for b in B if b.type != 'footnote' for k in MARKED)
+    for b, x in book.loose_marks:
+        p.add(
+            b,
+            f'the mark of footnote {x} stands here, but no footnote with id {x} is left for it. The marks and the '
+            'footnotes are paired in their order, the first mark of a number with the first footnote of that number',
+            'fn' + x,
+        )
+    for n in book.notes:
+        if not n.f.get('id'):
+            p.add(n, 'this footnote has no number. Give it a line like "id: 1", with the number that the page prints', 'fnid')
+        elif not n.marked:
+            x = n.f['id']
+            p.add(n, f'footnote {x} of page {n.page} has no mark in the text. Put {{{{fn:{x}}}}} where the page has it', 'fn' + x)
+    p.result = f'{len(book.notes)} footnotes, {marks} marks'
 
 
 def style(audit):
@@ -560,7 +574,7 @@ def readability(audit):
         '20',
         'Sentences short enough to read',
         'long Arabic sentences carried over whole',
-        '22 words on average, none over 60',
+        'about 20 words on average, none over 60',
     )
     L = []
     for b in T:

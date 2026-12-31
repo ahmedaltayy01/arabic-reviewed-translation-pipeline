@@ -2,7 +2,7 @@
 
 A block looks like this (blank line between blocks):
 
-    [body p31]
+    [body p31]            (or [body p31-32] if it runs on to page 32)
     ar: the Arabic exactly as printed
     show: (only if needed) the Arabic to set in the book where a slip of the print is corrected
     en: the English
@@ -11,6 +11,9 @@ A block looks like this (blank line between blocks):
 Block types: chapter section item body matn ayah hadith saying footnote date ornament
 Marks in the English: *italic*  **bold lead**  ^^coloured lead^^  [[small reference]]  {{fn:1}}
 Marks in the Arabic: ﴿2:102|wording﴾ a verse, ⟦word⟧ a word that the scan does not show clearly, ⟦…⟧ cannot be read
+
+Footnotes are numbered as in the print, which begins again with 1 on every page. So a mark does not name its footnote
+by the number alone: the first mark {{fn:1}} of the book belongs to the first footnote with id 1, the second to the second.
 """
 
 import csv
@@ -21,6 +24,10 @@ import re
 import tomllib
 
 TYPES = 'chapter section item body matn ayah hadith saying footnote date ornament'.split()
+FN = re.compile(r'\{\{fn:(\w+)\}\}')  # the mark of a footnote in the English
+NOTE = '\ue010{}\ue011'  # the same mark, tied to its footnote: the number of that footnote in the whole book
+NOTE_MARK = re.compile('\ue010(\\d+)\ue011')
+MARKED = ('who', 'en', 'sub')  # the fields that can hold a mark, in the order in which they are read
 QUOTES = ('matn', 'hadith', 'saying')
 OPEN = 'RAB'  # the levels of a question that people answer
 
@@ -63,13 +70,17 @@ class Flag:
     def parse(cls, line):
         parts = line.split(' | ')
         level = re.match(r'\? ([RABCD])$', parts[0])
-        fields = {}
+        fields, last = {}, None
         for x in parts[2:]:
             m = re.match(rf'({cls.FIELDS}): ?(.*)$', x)
-            if not m:
+            if m:
+                last = m[1]
+                fields[last] = m[2]
+            elif last in ('ask', 'why', 'alt'):  # a bar inside a sentence, and not between two parts
+                fields[last] += ' / ' + x.strip()
+            else:
                 raise ValueError('question not in the right form: ' + line[:90])
-            fields[m[1]] = m[2]
-        if not level or 'used' not in fields:
+        if not level or len(parts) < 2 or 'used' not in fields:
             raise ValueError('question not in the right form: ' + line[:90])
         options = [o.strip() for o in fields['or'].split(' // ')] if fields.get('or') else []
         get = lambda k: fields.get(k, '')
@@ -80,8 +91,9 @@ class Flag:
 class Block:
     """one passage. Its fields (ar, show, en, who, sub, q) are read as attributes; a field that is missing is empty"""
 
-    def __init__(self, type, page, fields, flags, file, n):
+    def __init__(self, type, page, fields, flags, file, n, end=None):
         self.type, self.page, self.f, self.flags, self.file, self.n = type, page, fields, flags, file, n
+        self.end = end  # the last page it runs on to, if that is another one
         self.id = ''
 
     def __getattr__(self, k):
@@ -94,8 +106,14 @@ class Block:
         """the Arabic as it is set in the finished book"""
         return without_marks(self.show or self.ar)
 
+    @property
+    def pages(self):
+        """every page that holds a part of this passage"""
+        return range(self.page or 0, max(self.page or 0, self.end or 0) + 1)
+
     def text(self):
-        head = f'[{self.type}' + (f' p{self.page}' if self.page else '') + ']'
+        on = f'-{self.end}' if self.end and self.page and self.end > self.page else ''
+        head = f'[{self.type}' + (f' p{self.page}{on}' if self.page else '') + ']'
         return '\n'.join([head] + [f'{k}: {v}' for k, v in self.f.items()] + [x.line() for x in self.flags])
 
 
@@ -124,11 +142,14 @@ def read_file(path):
             continue
         if not line.strip() or line.startswith('#'):
             continue
-        head = re.match(r'\[(\w+)(?: p(\d+))?\]$', line)
+        head = re.match(r'\[(\w+)(?: p(\d+)(?:-(\d+))?)?\]$', line)
         if head:
             if head[1] not in TYPES:
                 stop(n, f'unknown kind of passage "{head[1]}"')
-            blocks.append(Block(head[1], int(head[2]) if head[2] else None, {}, [], path, n))
+            if head[3] and int(head[3]) < int(head[2]):
+                stop(n, f'a passage cannot end before it begins: p{head[2]}-{head[3]}')
+            page, end = (int(x) if x else None for x in (head[2], head[3]))
+            blocks.append(Block(head[1], page, {}, [], path, n, end))
             continue
         if not blocks:
             stop(n, 'the file has to begin with a passage, for example [body p1]')
@@ -161,6 +182,43 @@ class Book:
             b.page = last = b.page or last
             count[b.page] = count.get(b.page, 0) + 1
             b.id = f'{b.page:03d}.{count[b.page]:02d}'
+        self.link_notes()
+
+    def link_notes(self):
+        """ties every footnote mark to its footnote: the first mark with a number to the first footnote with that
+        number, the second to the second. What finds no partner is kept for the checks"""
+        self.notes, self.note_of, self.loose_marks = [], {}, []
+        waiting = {}
+        for b in self.blocks():
+            if b.type == 'footnote':
+                self.notes.append(b)
+                b.serial, b.marked = len(self.notes), False
+                waiting.setdefault(b.f.get('id', ''), []).append(b)
+        for b in self.blocks():
+            if b.type == 'footnote':
+                continue
+            for field in MARKED:
+                for k, m in enumerate(FN.finditer(b.f.get(field, ''))):
+                    if waiting.get(m[1]):
+                        self.note_of[id(b), field, k] = note = waiting[m[1]].pop(0)
+                        note.marked = True
+                    else:
+                        self.loose_marks.append((b, m[1]))
+
+    def linked(self, b, field, text=None):
+        """the text of a field, each footnote mark changed into the number of its footnote in the whole book.
+        text: the same field with other marks put into it already"""
+        count = iter(range(10**6))
+
+        def tie(m):
+            note = self.note_of.get((id(b), field, next(count)))
+            return NOTE.format(note.serial) if note else ''
+
+        return FN.sub(tie, b.f.get(field, '') if text is None else text)
+
+    def covered(self):
+        """the pages that hold text of ours"""
+        return {n for b in self.blocks() for n in b.pages}
 
     def path(self, *parts):
         return os.path.join(self.dir, *parts)
@@ -183,9 +241,18 @@ class Book:
         return [r for r in rows if r['ar'] and r['en']]
 
 
+def form_of(g):
+    """the search pattern of a glossary word. One that has none is found by its letters, and "word / other word" by either"""
+    from .arabic import norm
+
+    if g.get('forms'):
+        return g['forms']
+    return '|'.join(re.escape(norm(x)) for x in re.split(r'[/|،,]', g['ar']) if norm(x)) or '$^'
+
+
 def clean(en):
     """English without marks"""
-    en = re.sub(r'\{\{fn:\w+\}\}', '', en)
+    en = NOTE_MARK.sub('', re.sub(r'\{\{fn:\w+\}\}', '', en))
     en = re.sub(r'\[\[(.*?)\]\]', r'[\1]', en)
     return en.replace('**', '').replace('^^', '').replace('*', '')
 

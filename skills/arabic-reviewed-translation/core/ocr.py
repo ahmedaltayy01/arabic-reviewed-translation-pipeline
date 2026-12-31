@@ -218,11 +218,16 @@ def matched(W, B):
     return ok
 
 
+def near_page(book, n):
+    """the passages whose words can stand on page n: those of the pages around it, and any that runs on to it"""
+    return [b for b in book.blocks() if b.page <= n + 1 and b.pages[-1] >= n - 3]
+
+
 def missing_lines(book, n):
     """lines of the printed page that are not in our Arabic, in their place. None if the page has no machine reading"""
     found = None
     head = plain_words(book.cfg['scan'].get('running_head', ''))
-    B = [b for b in book.blocks() if n - 3 <= b.page <= n + 1]
+    B = near_page(book, n)
     for s in ('', '_second'):
         p = book.path('ocr', f'p{n:03d}{s}.txt')
         if not os.path.exists(p):
@@ -260,7 +265,7 @@ def vocabulary(book, quran):
 
 def left_out(book, n, known, surahs):
     """words that the machine reads on the page and that are not in our Arabic, with the word before them"""
-    B = [b for b in book.blocks() if n - 3 <= b.page <= n + 1]
+    B = near_page(book, n)
     head = plain_words(book.cfg['scan'].get('running_head', ''))
     G = {}
     for s in ('', '_second'):
@@ -288,10 +293,11 @@ def left_out(book, n, known, surahs):
 
 def double_reading(book):
     """our Arabic against the machine reading, page by page -> [(page, words, confirmed, [words to look at])]"""
-    by = {}
+    by, until = {}, {}
     for b in book.blocks():
         if b.ar and b.type != 'ayah':
             by.setdefault(b.page, []).append(re.sub('﴿[^﴾]*﴾', ' ', b.ar))
+            until[b.page] = max(until.get(b.page, b.page), b.pages[-1])  # a passage can run on over several pages
     text = {}
 
     def ocr(n, s):
@@ -305,7 +311,8 @@ def double_reading(book):
         w = plain_words(' '.join(parts))
         bad = None
         for s in ('', '_second'):
-            o = ocr(n - 1, s)[-60:] + ocr(n, s) + ocr(n + 1, s)[:60]
+            last = until[n]
+            o = ocr(n - 1, s)[-60:] + [x for k in range(n, last + 1) for x in ocr(k, s)] + ocr(last + 1, s)[:60]
             if not ocr(n, s):
                 continue
             joined = ''.join(o)
