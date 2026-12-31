@@ -15,6 +15,7 @@ from docx.oxml import parse_xml
 from docx.oxml.ns import nsdecls, qn
 from docx.shared import Mm, Pt, RGBColor
 
+from . import cover
 from . import ornament as O
 from .arabic import strip
 from .book import NOTE_MARK, clean
@@ -316,6 +317,16 @@ class Word:
         self.arts = {name: getattr(O, name)(self.C) for name in ('end', 'headpiece', 'rule')}
         wanted = sorted({*self.arts.values(), *(x['art'] for x in self.set.values())})
         self.png = dict(zip(wanted, O.pictures(wanted)))
+        try:  # the front page is the same picture as in the PDF
+            c = self.b.cfg
+            png = O.pictures([cover.front_page(c, c['edition'].get('state', ''), FONTS, self.b.dir)], 220)[0]
+            from PIL import Image
+
+            small = io.BytesIO()  # as a photograph it is a sixth of the size, and the fine lines stay clean
+            Image.open(io.BytesIO(png)).convert('RGB').save(small, 'JPEG', quality=91, optimize=True)
+            self.front = small.getvalue()
+        except Exception:  # the letters cannot be drawn as outlines here: the plain title page
+            self.front = None
 
     def pic(self, name, w, before=0, after=0, keep=False):
         q = self.p(A.CENTER, before, after, keep=keep)
@@ -511,9 +522,39 @@ class Word:
         self.header(s, clean(self.b.cfg['title']['en']), False)
         return s
 
+    def whole_page(self, png, says):
+        """a picture that fills the page, behind the text. says: what it shows, for someone who cannot see it"""
+        p = self.p(A.CENTER, 0, 0)
+        shape = p.add_run().add_picture(io.BytesIO(png), width=Mm(170), height=Mm(240))._inline
+        frame, graphic = shape.docPr, shape.graphic
+        frame.set('descr', says)
+        anchor = parse_xml(
+            f'<wp:anchor {nsdecls("wp", "a")} distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="1" '
+            'behindDoc="1" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/>'
+            '<wp:positionH relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionH>'
+            '<wp:positionV relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionV>'
+            f'<wp:extent cx="{int(Mm(170))}" cy="{int(Mm(240))}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/>'
+            '<wp:cNvGraphicFramePr/></wp:anchor>'
+        )
+        anchor.insert(-1, frame)
+        anchor.append(graphic)
+        shape.getparent().replace(shape, anchor)
+        return p
+
     def cover(self):
         c = self.b.cfg
         T, P, E = c['title'], c['people'], c['edition']
+        if self.front:
+            says = ', '.join(x for x in (strip(T.get('ar_1', '') + ' ' + T.get('ar_2', '')).strip(), T['en'], P['author']) if x)
+            self.whole_page(self.front, says)
+            if E.get('source'):  # the edition has the next page to itself, as in the PDF
+                p = self.p(A.CENTER, 0, 0)
+                p.paragraph_format.page_break_before = True
+                p.paragraph_format.space_before = Pt(430)
+                for k, x in enumerate(E['source']):
+                    q = p if k == 0 else self.p(A.CENTER, 0, 0, 14)
+                    self.en(q, x, size=9.5)
+            return
 
         def L(t, size, line, after=0, before=0, bold=False, color=None, arabic=False, wide=0):
             q = self.p(A.CENTER, before, after, line, bidi=arabic, ind=max(0, (W - wide - 3) / 2) if wide else 0)

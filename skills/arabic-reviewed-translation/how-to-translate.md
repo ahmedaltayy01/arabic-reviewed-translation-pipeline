@@ -28,6 +28,7 @@ Verses and hadith that you know by heart are where this goes wrong most easily. 
 2. **Translate** the chapter, close to the Arabic.
 3. **Polish** it once, passage by passage, as a careful English author would say it to a reader who has no Arabic. Change the English only for a reason. Once is enough.
 4. **Compare** every polished passage with the Arabic again, word by word. Polishing makes English smoother and it does not make it more faithful. Meaning is lost in just this step, so the comparison always comes last.
+5. **Read it as English.** When the chapter is compared, read its English once from beginning to end without looking at the Arabic, as a reader who has none. Mark every place where such a reader would stop, read twice, or hear a translation. Mend those places, and compare each sentence that you changed with the Arabic once more.
 
 Where the close version and the smooth version differ in meaning, take the one that the Arabic and the context support, and ask a question (part 4).
 
@@ -45,6 +46,22 @@ The rules:
 8. Plain, modern, complete sentences in British spelling, about 20 words on average. A long Arabic sentence may become two or three, as long as no condition is separated from its ruling. No long dashes, no ornament that is not in the Arabic. Curly quotation marks: “ ” and ‘ ’.
 9. If the print seems wrong (a slip, a lost word, a wrong reference), translate what is printed and ask a level A question with the reading you suspect. Never correct in silence.
 10. Where the Arabic can be understood in two ways, do not choose in silence. Keep both open in the English if that is possible, and if it is not, ask.
+
+### Habits of Arabic that English does not share
+
+A translation can be right in every word and still tire its reader, because its sentences are built as Arabic builds them. These are the habits to watch in the fifth step:
+
+| The Arabic habit | Word for word | As English says it |
+|---|---|---|
+| Sentences are joined with wa and fa | And the scholars differed about this. And the first view is the correct one. | The scholars differed about this. The first view is the correct one. |
+| inna, qad, la and the oath stress a statement | Verily the intention, it is the foundation of the deed. | The intention is the foundation of the deed. |
+| ammā … fa | As for the first, then it is obligatory. | The first is obligatory. |
+| The subject is named and then taken up by a pronoun | The believer, his affair is all good. | The affair of the believer is all good. |
+| Verbal nouns stand in a chain | the performing of the establishing of the prayer | to establish the prayer |
+| Set phrases | it is upon you to; the like of it; in a general manner; he did not cease to | you must; something like it; generally; he kept |
+| The English of old translations | verily, lo, thee, thou, unto, thereof | the words of today |
+
+None of this may change what the author says. Keep the stress where it carries a point of his argument, and keep the stiffer sentence where a plainer one would lose a limit, a degree or a reference. `check` counts these habits and shows each place (point 21). Mend it, or keep it and say why with `fine`.
 
 ### Look it up
 

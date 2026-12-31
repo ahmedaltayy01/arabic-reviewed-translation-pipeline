@@ -589,6 +589,60 @@ def readability(audit):
     p.result = f'{p.value:.1f} words on average, {len(p.finds)} over 60'
 
 
+OLD_WORDS = r'\b(verily|lo|thee|thou|thy|thine|ye|unto|whereof|thereof|therein|hath|doth|saith|shalt|whoso|whosoever)\b'
+FRAMES = (  # sentences built as the Arabic builds them
+    (r'\bit is upon (?:you|him|her|us|them|me|one|every \w+|the \w+) to\b', '“it is upon … to”. English says “must” or “has to”'),
+    (r'\bthe like of\b', '“the like of”. English says “something like”, “such as” or “the same as”'),
+    (r'\bin an? \w+ manner\b', '“in a … manner”. One word usually says it, as “generally” for “in a general manner”'),
+    (r'\b(?:did|does|do|has|have|had) not ceased? to\b', '“did not cease to”. English says “kept” or “went on”'),
+    (r'\bfrom among the (?:things|matters) (?:that|which)\b', '“from among the things that”. English says “one of the things that”'),
+    (r'\bAs for [^.;:!?]{2,90}?, (?:then|so) ', '“As for …, then …”. English leaves out “then”'),
+)
+SENTENCE = r'(?<=[.?!:;])["”’]*\s+'
+OPENS_WITH = r'^[“‘"(\[]*(?:%s)\b'
+
+
+def plain_english(audit):
+    """habits of Arabic that were carried into the English word for word. They are no mistakes of meaning, but they
+    make a reader hear a translation. Each place is shown once, and can be accepted where the meaning needs it"""
+    p = audit.point(
+        '21',
+        'English that reads as English',
+        'sentences that keep the build of the Arabic',
+        'fewer than 2 places in 1,000 words',
+    )
+    words = marks = opened = sentences = 0
+    for b in audit.texts:
+        en = clean(b.en)
+        words += len(re.findall(r'[\w’ʿʾ-]+', en))
+        old = sorted({x.lower() for x in re.findall(OLD_WORDS, en, re.I)})
+        if old:
+            marks += len(old)
+            p.add(b, 'old words that plain English of today does not use: ' + ', '.join(old), 'old')
+        for form, what in FRAMES:
+            if re.search(form, en):
+                marks += 1
+                p.add(b, 'built as the Arabic builds it: ' + what, 'frame' + form[:12])
+        if b.type not in ('body', 'footnote'):
+            continue  # how sentences open is judged in the words of the author, and not in a verse or a hadith
+        S = [x for x in re.split(SENTENCE, en) if x.strip()]
+        sentences += len(S)
+        joined = sum(1 for x in S if re.match(OPENS_WITH % 'And', x))
+        stress = sum(1 for x in S if re.match(OPENS_WITH % 'Indeed|Truly|Surely|Certainly|Verily', x))
+        opened += joined
+        if joined >= 2:
+            marks += joined
+            p.add(b, f'{joined} sentences begin with “And”. Arabic joins its sentences with wa. English begins a new one without it', 'and')
+        if stress >= 2:
+            marks += stress
+            p.add(b, f'{stress} sentences begin with “Indeed” or a word like it. Keep the stress where it carries the point, once', 'stress')
+    if sentences >= 40 and opened / sentences > 0.08:
+        p.add(None, f'{opened} of the {sentences} sentences of the author begin with “And”. That is the wa of the Arabic, and it tires a reader')
+    p.value = 1000 * marks / max(1, words)
+    p.result = f'{marks} places in {words} words, {p.value:.1f} in 1,000'
+
+
+
 CHECKS = (
     coverage,
     both_languages,
@@ -610,6 +664,7 @@ CHECKS = (
     contents_list,
     finished_files,
     readability,
+    plain_english,
 )
 
 

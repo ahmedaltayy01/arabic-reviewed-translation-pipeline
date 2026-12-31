@@ -10,6 +10,7 @@
 @page body:left{@top-center{content:element(hdL);width:126mm;vertical-align:bottom}}
 @page body:right{@top-center{content:element(hdR);width:126mm;vertical-align:bottom}}
 @page front{margin:14mm}
+@page cover{margin:0}
 .hdL{position:running(hdL)} .hdR{position:running(hdR)}
 .hdL,.hdR{width:126mm;height:13.5mm;position:running(x);font-family:Gen}
 .hdL{position:running(hdL)} .hdR{position:running(hdR)}
@@ -64,6 +65,8 @@ h3{font-size:12.6pt;margin:0;hyphens:none}
 .ia{font-family:Sch;font-weight:bold;font-size:16.5pt;line-height:1.1;direction:rtl;white-space:nowrap}
 .end{text-align:center;margin:8mm 0 0;break-before:avoid}.end img{width:44mm}
 .date{text-align:right;margin:5mm 0 0}
+.cover{page:cover;position:relative;width:170mm;height:240mm;break-after:page;overflow:hidden}.cover svg{position:absolute;left:0;top:0}
+.said{position:absolute;left:40mm;top:120mm;width:90mm;font-size:4pt;line-height:1.2;color:transparent;text-align:center}
 .front{page:front;height:212mm;position:relative;break-after:page}
 .band{position:absolute;left:0;top:0;width:26mm;height:212mm}
 .vline{position:absolute;left:29.5mm;top:0;height:212mm;width:1.4mm;border-left:1.6pt solid @K@;border-right:.6pt solid @K@}

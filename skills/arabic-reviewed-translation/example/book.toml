@@ -26,5 +26,7 @@ text_layer = false                         # true if the PDF holds real text and
 running_head = "الأربعون النووية"                          # the line that stands at the top of every page
 
 [design]
-colour = "#A8258F"
+colour = "#A8258F"                         # the colour of the headings inside the book
+front_colour = "#5E141B"                   # the field behind the title on the black and gold front page
+title_font = ""                            # a font file in this folder for the Arabic title of the front page, if the person has one
 title_size = 50

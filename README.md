@@ -38,6 +38,16 @@ Every page is rated before it is read. Poor pages are straightened and enlarged,
 
 A sharp photo or a scan at 300 dpi is best. In a test with printed pages that were spoiled on purpose, the machine reading stayed good down to about 50 dpi and lost about half of the words near 25 dpi and under heavy blur. Dots that are gone from the picture cannot be brought back by any program.
 
+## The front page
+
+![The front page of a translation, black and gold, with the title in Arabic and in English](front.png)
+
+The PDF and the Word file open with the same front page: black and gold, with the title and the author in Arabic and in English. The Arabic title is drawn from the outlines of the letters in the Amiri typeface and given a gold finish, so it looks the same in every program. It is a typeface and not the hand of a calligrapher. If you own a thuluth font, attach the font file and say that it is for the title, and the front page is drawn with it. You can also name another colour for the field behind the title.
+
+## English that reads as English
+
+The checks count where the English still follows the build of the Arabic sentence: sentence after sentence that begins with "And" or "Indeed", "it is upon him to", "the like of", "As for …, then …", and words such as "verily". Each place is shown to the AI, which either writes plain English or says why the wording has to stay. A verse and a hadith keep their own wording.
+
 ## ChatGPT
 
 Attach the same zip to the chat together with the book, and write "Follow SKILL.md in the zip and translate this book." It was built and tested in the workspace of Claude and has not been tried in ChatGPT. Send a scan as pictures there, because most accounts can only read the text of a PDF.
@@ -56,4 +66,4 @@ The code and the instructions are under the [MIT licence](LICENSE). You can use 
 
 ## If you change the code
 
-`SKILL.md` and `how-to-translate.md` tell the AI what to do. `engine.py` has the commands, and `core` has one file for each job: `scan.py` for pictures, `ocr.py` for the machine reading, `shamela.py` and `trace.py` for looking things up, `book.py` for the text files, `audit.py` for the checks, `decisions.py` and `excel.py` for the questions and answers, `pdf.py` and `word.py` for the finished book. `python -m pytest tests` runs everything on a small example, which takes about three minutes.
+`SKILL.md` and `how-to-translate.md` tell the AI what to do. `engine.py` has the commands, and `core` has one file for each job: `scan.py` for pictures, `ocr.py` for the machine reading, `shamela.py` and `trace.py` for looking things up, `book.py` for the text files, `audit.py` for the checks, `decisions.py` and `excel.py` for the questions and answers, `pdf.py` and `word.py` for the finished book, `cover.py` and `letters.py` for the front page. `python -m pytest tests` runs everything on a small example, which takes about six minutes.

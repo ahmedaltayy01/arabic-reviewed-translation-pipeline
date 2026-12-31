@@ -157,6 +157,8 @@ def test_zip_of_pictures(tmp_path, pictures):
     [
         ('accepts only what is good', 'accepts what is good', '08'),  # an "only" is lost
         ('Actions are only by intentions', 'Actions are only by intentions — truly', '16'),  # a long dash
+        ('Muslim reported it.', 'And Muslim reported it. And verily it is sound.', '21'),  # the build of the Arabic
+        ('Muslim reported it.', 'As for Muslim, then he reported it.', '21'),
     ],
 )
 def test_planted_mistakes_are_found(started, old, new, point):
@@ -430,7 +432,7 @@ def test_the_artwork_grows_with_the_title(long_titles):
     assert max(map(tall, word.set.values())) > min(map(tall, word.set.values())) + 20
     with zipfile.ZipFile(long_titles / 'art.docx') as z:
         xml = z.read('word/document.xml').decode()
-    assert xml.count('behindDoc="1"') == len(word.set)
+    assert xml.count('behindDoc="1"') == len(word.set) + 1  # and the front page
 
 
 # ---------------------------------------------------------------- Shamela, with a small imitation of it on this computer
@@ -764,3 +766,88 @@ def test_small_faults():
 
 def test_an_answer_in_the_chat_needs_its_sign(reviewed):
     assert 'was not understood: 12' in engine(reviewed, 'answer', 'print', '12', fails=True)
+
+
+# ---------------------------------------------------------------- version 1.7: the front page, and English that reads as English
+def test_the_front_page_is_drawn_and_fits_a_long_title(long_titles):
+    from xml.etree import ElementTree
+
+    from core.book import Book
+    from core.cover import Front, front_page
+
+    b = Book(str(long_titles))
+    fonts = str(SKILL / 'fonts')
+    svg = front_page(b.cfg, 'English translation', fonts)
+    assert ElementTree.fromstring(svg).get('width') == '170mm' and '<text' not in svg  # the words are outlines
+    front = Front(b.cfg, '', fonts)
+    tall = front.HIGH - 2 * front.PAD
+    block, high = front.arabic_title(70, tall)
+    wanted = (b.cfg['title']['ar_1'] + ' ' + b.cfg['title']['ar_2']).split()
+    assert ' '.join(line.text for line, _ in block).split() == wanted, 'a word of the title was lost'
+    assert len(block) > 2 and high <= tall and front.inside_field(block, high, tall)
+    english = front.english_title()
+    assert max(x.width for x in english) <= front.ROOM and ' '.join(x.text for x in english) == b.cfg['title']['en']
+
+
+def test_the_title_can_stand_in_a_font_of_the_person(started):
+    from core.book import Book
+    from core.cover import front_page
+
+    to = put_text(started)
+    fonts = str(SKILL / 'fonts')
+    usual = front_page(Book(str(to)).cfg, '', fonts, str(to))
+    settings = (to / 'book.toml').read_text(encoding='utf-8')
+    (to / 'book.toml').write_text(re.sub(r'(?m)^title_font = .*$', 'title_font = "mine.ttf"', settings), encoding='utf-8')
+    assert front_page(Book(str(to)).cfg, '', fonts, str(to)) == usual  # the file is not there: Amiri
+    shutil.copy(SKILL / 'fonts' / 'ScheherazadeNew_700Bold.ttf', to / 'mine.ttf')
+    own = front_page(Book(str(to)).cfg, '', fonts, str(to))
+    assert own != usual and own.startswith('<svg')
+    (to / 'mine.ttf').write_bytes(b'this is not a font')
+    assert front_page(Book(str(to)).cfg, '', fonts, str(to)) == usual  # a file that cannot be used: Amiri
+
+
+def test_both_files_open_with_the_same_front_page(reviewed):
+    out = reviewed / 'books' / 'print' / 'output'
+    first = subprocess.run(['pdftotext', '-f', '1', '-l', '1', out / 'print-working.pdf', '-'], capture_output=True, text=True).stdout
+    assert 'Two Hadiths from the Forty' in first and 'al-Nawawī' in first  # the name can be found and copied
+    engine(reviewed, 'build', 'print')
+    with zipfile.ZipFile(out / 'print.docx') as z:
+        xml = z.read('word/document.xml').decode()
+        assert any(n.startswith('word/media/') and n.endswith(('.jpg', '.jpeg')) for n in z.namelist())
+    assert 'relativeFrom="page"' in xml and 'Two Hadiths from the Forty' in xml
+
+
+def test_without_outlines_the_plain_title_page_is_used(started, monkeypatch):
+    from core import cover
+    from core.arabic import Quran, surah_names
+    from core.book import Book
+    from core.pdf import Pdf
+
+    pdf = Pdf(Book(str(put_text(started))), Quran(), surah_names())
+    assert 'class="cover"' in pdf.title_page()
+
+    def no_library(*_):
+        raise OSError('the HarfBuzz library was not found')
+
+    monkeypatch.setattr(cover, 'front_page', no_library)
+    plain = pdf.title_page()
+    assert 'class="cover"' not in plain and 'class="band"' in plain
+
+
+def test_plain_english_is_counted(started):
+    from core import audit
+    from core.arabic import Quran
+    from core.book import Book
+
+    def point(change):
+        b = Book(str(put_text(started, change=change)))
+        return next(p for p in audit.run(b, Quran(), tracing=False) if p.id == '21')
+
+    clean = point(lambda t: t)
+    assert not clean.finds and clean.value == 0
+    stiff = point(lambda t: t.replace('en: Muslim reported it.', 'en: Indeed Muslim reported it. Indeed it is upon the reader to know that.'))
+    said = ' '.join(what for _, what, _ in stiff.finds)
+    assert '“it is upon … to”' in said and '2 sentences begin with “Indeed”' in said and stiff.value > 0
+    # a verse or a hadith may open as its Arabic opens
+    hadith = point(lambda t: t.replace('en: “Actions are only', 'en: “And indeed actions are only', 1))
+    assert not hadith.finds

@@ -4,12 +4,15 @@ import html
 import os
 import re
 
+from . import cover
 from . import ornament as O
 from .arabic import norm, strip
 from .book import NOTE_MARK, clean
 from .fit import EM, HIGH, MM, Fit
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+FONTS = os.path.abspath(os.path.join(HERE, '..', 'fonts'))
+WORKING = 'Working copy. The coloured words and their numbers belong to the Excel sheet'
 esc = lambda t: html.escape(t, quote=False)
 
 
@@ -215,6 +218,20 @@ class Pdf:
         return css
 
     def title_page(self):
+        """the front page in black and gold (cover.py), and behind it the page with the basmala and the edition.
+        Where the letters cannot be drawn as outlines, the plain title page of the earlier versions takes its place"""
+        c = self.b.cfg
+        T, P = c['title'], c['people']
+        try:
+            art = cover.front_page(c, WORKING if self.ask else c['edition'].get('state', ''), FONTS, self.b.dir)
+        except Exception:  # no HarfBuzz library here, or a font file of the book that cannot be read
+            return self.plain_title_page()
+        # the same words as text that cannot be seen, so that the name of the book can be found and copied
+        said = ' '.join(esc(x) for x in (strip(T.get('ar_1', '')), strip(T.get('ar_2', '')), T['en'], P['author']) if x)
+        return f'''<div class="cover">{art}<div class="said">{said}</div></div>
+<div class="front"><div class="bas" lang="ar">بِسۡمِ ٱللَّهِ ٱلرَّحۡمَٰنِ ٱلرَّحِيمِ</div><div class="imp">{'<br>'.join(esc(x) for x in c['edition'].get('source', []))}</div></div>'''
+
+    def plain_title_page(self):
         """the titles stand one below the other with free space between their ink. A long title gets smaller type"""
         c, fit, room = self.b.cfg, self.fit, 106
         T, P = c['title'], c['people']
@@ -266,8 +283,7 @@ class Pdf:
         by = 146 + author.up
         y5 = max(159, by + author.lead * (len(author.rows) - 1) + author.down + 2.5)
         en_by = fit.choose('Gen', P['author'], room, (14.5, 13, 12), 1)[0]
-        state = 'Working copy. The coloured words and their numbers belong to the Excel sheet'
-        state = state if self.ask else c['edition'].get('state', '')
+        state = WORKING if self.ask else c['edition'].get('state', '')
 
         # the name on the side ornament: one line, or two smaller ones, or its beginning
         tries = [(x, 1, 15) for x in (29, 26, 23, 20, 18, 16)] + [(x, 2, 14.5) for x in (14.5, 13, 12, 11, 10)]
