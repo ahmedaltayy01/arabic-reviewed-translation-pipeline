@@ -30,6 +30,7 @@ same_book = ""                             # the title of this very book in Sham
 
 [design]
 colour = "#A8258F"                         # the colour of the headings inside the book
-front_colour = "#5E141B"                   # the field behind the title on the black and gold front page
-title_font = ""                            # a font file in this folder for the Arabic title of the front page, if the person has one
+front_colour = "#5E141B"                   # the red of the front page, which is black, gold, silver and this colour
+title_hand = "thuluth"                     # the hand of the Arabic title on the front page: thuluth, naskh or kufi
+title_font = ""                            # a font file in this folder for that title, if the person has one of their own
 title_size = 58

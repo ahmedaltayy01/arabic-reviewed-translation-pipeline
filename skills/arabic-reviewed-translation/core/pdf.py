@@ -1,5 +1,6 @@
 """The clean reading PDF, in the layout of the Saudi editions (17 x 24 cm)."""
 
+import base64
 import html
 import os
 import re
@@ -13,6 +14,7 @@ from .fit import EM, HIGH, MM, Fit
 HERE = os.path.dirname(os.path.abspath(__file__))
 FONTS = os.path.abspath(os.path.join(HERE, '..', 'fonts'))
 WORKING = 'Working copy. The coloured words and their numbers belong to the Excel sheet'
+BASMALA = 'بِسۡمِ ٱللَّهِ ٱلرَّحۡمَٰنِ ٱلرَّحِيمِ'  # in the letters of the Quran font
 esc = lambda t: html.escape(t, quote=False)
 
 
@@ -218,18 +220,19 @@ class Pdf:
         return css
 
     def title_page(self):
-        """the front page in black and gold (cover.py), and behind it the page with the basmala and the edition.
-        Where the letters cannot be drawn as outlines, the plain title page of the earlier versions takes its place"""
+        """the front page, which is a picture (cover.py), and behind it the page with the basmala and the edition. Where
+        it cannot be drawn, the plain title page of the earlier versions takes its place"""
         c = self.b.cfg
         T, P = c['title'], c['people']
         try:
-            art = cover.front_page(c, WORKING if self.ask else c['edition'].get('state', ''), FONTS, self.b.dir)
+            front = cover.front_page(c, WORKING if self.ask else c['edition'].get('state', ''), FONTS, self.b.dir)
         except Exception:  # no HarfBuzz library here, or a font file of the book that cannot be read
             return self.plain_title_page()
         # the same words as text that cannot be seen, so that the name of the book can be found and copied
         said = ' '.join(esc(x) for x in (strip(T.get('ar_1', '')), strip(T.get('ar_2', '')), T['en'], P['author']) if x)
-        return f'''<div class="cover">{art}<div class="said">{said}</div></div>
-<div class="front"><div class="bas" lang="ar">بِسۡمِ ٱللَّهِ ٱلرَّحۡمَٰنِ ٱلرَّحِيمِ</div><div class="imp">{'<br>'.join(esc(x) for x in c['edition'].get('source', []))}</div></div>'''
+        art = base64.b64encode(front).decode()
+        return f'''<div class="cover"><img src="data:image/jpeg;base64,{art}"><div class="said">{said}</div></div>
+<div class="front"><div class="bas" lang="ar">{BASMALA}</div><div class="imp">{'<br>'.join(esc(x) for x in c['edition'].get('source', []))}</div></div>'''
 
     def plain_title_page(self):
         """the titles stand one below the other with free space between their ink. A long title gets smaller type"""
@@ -299,7 +302,7 @@ class Pdf:
 <div style="top:{y3:.1f}mm;font-size:{s3}pt;font-weight:bold;line-height:1.25{pad}">{'<br>'.join(esc(x) for x in title)}</div><div style="top:{y4:.1f}mm;font-size:12pt">{'<br>'.join(self.en(x) for x in note)}</div>
 <div class="A" lang="ar" style="top:136mm;font-size:15pt;font-weight:normal">تَأْلِيفُ</div>{put(author, by)}<div style="top:{y5:.1f}mm;font-size:{en_by:g}pt;font-weight:bold">{esc(P['author'])}</div>
 <div style="top:196mm;font-size:11.5pt">{esc(state)}</div></div></div>
-<div class="front"><div class="bas" lang="ar">بِسۡمِ ٱللَّهِ ٱلرَّحۡمَٰنِ ٱلرَّحِيمِ</div><div class="imp">{'<br>'.join(esc(x) for x in c['edition'].get('source', []))}</div></div>'''
+<div class="front"><div class="bas" lang="ar">{BASMALA}</div><div class="imp">{'<br>'.join(esc(x) for x in c['edition'].get('source', []))}</div></div>'''
 
     def html(self):
         c = self.b.cfg

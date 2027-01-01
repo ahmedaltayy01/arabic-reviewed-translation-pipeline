@@ -6,6 +6,7 @@ import csv
 import datetime
 import json
 import os
+import itertools
 import re
 import shutil
 import subprocess
@@ -769,46 +770,6 @@ def test_an_answer_in_the_chat_needs_its_sign(reviewed):
 
 
 # ---------------------------------------------------------------- version 1.7: the front page, and English that reads as English
-def test_the_front_page_is_drawn_and_fits_a_long_title(long_titles):
-    from xml.etree import ElementTree
-
-    from core.book import Book
-    from core.cover import Front, front_page
-
-    b = Book(str(long_titles))
-    fonts = str(SKILL / 'fonts')
-    svg = front_page(b.cfg, 'English translation', fonts)
-    assert ElementTree.fromstring(svg).get('width') == '170mm' and '<text' not in svg  # the words are outlines
-    front = Front(b.cfg, '', fonts)
-    tall = front.HIGH - 2 * front.PAD
-    block, high = front.arabic_title(70, tall)
-    wanted = (b.cfg['title']['ar_1'] + ' ' + b.cfg['title']['ar_2']).split()
-    assert ' '.join(line.text for line, _ in block).split() == wanted, 'a word of the title was lost'
-    assert len(block) > 2 and high <= tall and front.inside_field(block, high, tall)
-    english = front.english_title()
-    assert max(x.width for x in english) <= front.ROOM and ' '.join(x.text for x in english) == b.cfg['title']['en']
-
-
-def test_the_title_can_stand_in_a_font_of_the_person(started):
-    from core.book import Book
-    from core.cover import front_page
-
-    to = put_text(started)
-    fonts = str(SKILL / 'fonts')
-    usual = front_page(Book(str(to)).cfg, '', fonts, str(to))
-    settings = (to / 'book.toml').read_text(encoding='utf-8')
-    (to / 'book.toml').write_text(re.sub(r'(?m)^title_font = .*$', 'title_font = "mine.ttf"', settings), encoding='utf-8')
-    assert front_page(Book(str(to)).cfg, '', fonts, str(to)) == usual  # the file is not there: Amiri
-    shutil.copy(SKILL / 'fonts' / 'ScheherazadeNew_700Bold.ttf', to / 'mine.ttf')
-    own = front_page(Book(str(to)).cfg, '', fonts, str(to))
-    assert own != usual and own.startswith('<svg')
-    from core.cover import Front
-
-    assert Front(Book(str(to)).cfg, '', fonts, str(to)).amiri is False  # its vowel signs stay where its maker put them
-    (to / 'mine.ttf').write_bytes(b'this is not a font')
-    assert front_page(Book(str(to)).cfg, '', fonts, str(to)) == usual  # a file that cannot be used: Amiri
-
-
 def test_both_files_open_with_the_same_front_page(reviewed):
     out = reviewed / 'books' / 'print' / 'output'
     first = subprocess.run(['pdftotext', '-f', '1', '-l', '1', out / 'print-working.pdf', '-'], capture_output=True, text=True).stdout
@@ -818,6 +779,11 @@ def test_both_files_open_with_the_same_front_page(reviewed):
         xml = z.read('word/document.xml').decode()
         assert any(n.startswith('word/media/') and n.endswith(('.jpg', '.jpeg')) for n in z.namelist())
     assert 'relativeFrom="page"' in xml and 'Two Hadiths from the Forty' in xml
+    # the basmala opens both of them, on the page behind the front page
+    from core.pdf import BASMALA
+
+    second = subprocess.run(['pdftotext', '-f', '2', '-l', '2', out / 'print.pdf', '-'], capture_output=True, text=True).stdout
+    assert 'ٱلرَّحِيمِ' in BASMALA and BASMALA in xml and 'A small example' in second and second.index('ر') < second.index('A small example')
 
 
 def test_without_outlines_the_plain_title_page_is_used(started, monkeypatch):
@@ -856,67 +822,287 @@ def test_plain_english_is_counted(started):
     assert not hadith.finds
 
 
-# ---------------------------------------------------------------- version 1.7.1: the signs and the room on the front page
-def test_every_vowel_sign_sits_by_its_letter():
-    from fontTools.pens.boundsPen import BoundsPen
-
-    from core import letters
-
-    amiri = str(SKILL / 'fonts' / 'Amiri_700Bold.ttf')
-    F = letters.font(amiri)
-
-    def signs(text, seat):
-        """[(lowest point, highest point)] of every vowel sign, in the units of the font, from left to right"""
-        out = []
-        for name, _, y in letters.Line(amiri, text, 40, seat=seat).shaped:
-            if name in F.marks:
-                b = BoundsPen(F.shapes)
-                F.shapes[name].draw(b)
-                out.append((b.bounds[1] + y, b.bounds[3] + y))
-        return out
-
-    # the font hangs the damma of a low meem as high as it would stand over an alif. Seated, it comes down to the meem
-    assert signs('مُ', False)[0][0] > 800 and 400 < signs('مُ', True)[0][0] < 500
-    # over the tall stem of a lam it stays over the stem
-    assert signs('لُمْ', True)[-1][0] > 780
-    # a kasra under a letter that stands on the line comes up to it
-    assert signs('دِ', False)[0][1] < -280 and -200 < signs('دِ', True)[0][1] < -100
-    # the name of Allah, which the font draws as one shape with its signs, is left as it is
-    for before, after in zip(signs('اللَّهِ', False), signs('اللَّهِ', True)):
-        assert abs(before[0] - after[0]) < 30
-    # signs that stand side by side stay side by side, and none is left hanging far over the word
-    row = [x for x in signs('مُحَمَّدِ', True) if x[0] > 0]
-    assert len(row) == 4 and max(top for _, top in row) < 1200 and min(low for low, _ in row) > 450
-    # the line is lower for it, so a title can be set larger
-    assert letters.Line(amiri, 'الْإِعْلَامُ', 40, seat=True).height < letters.Line(amiri, 'الْإِعْلَامُ', 40).height + 0.01
+# ---------------------------------------------------------------- version 1.8: the front page as a binding
+FONTS = str(SKILL / 'fonts')
+THULUTH = str(SKILL / 'fonts' / 'AMoshrefThulth_400Regular.ttf')
+TITLES = (
+    'الْإِعْلَامُ بِتَوْضِيحِ نَوَاقِضِ الْإِسْلَامِ', 'كِتَابُ التَّوْحِيدِ', 'الْعَقِيدَةُ الْوَاسِطِيَّةُ', 'رِيَاضُ الصَّالِحِينَ', 'صَحِيحُ الْبُخَارِيِّ',
+    'كَشْفُ الشُّبُهَاتِ', 'لُمْعَةُ الِاعْتِقَادِ', 'زَادُ الْمَعَادِ فِي هَدْيِ خَيْرِ الْعِبَادِ', 'تَفْسِيرُ الْقُرْآنِ الْعَظِيمِ', 'سِيَرُ أَعْلَامِ النُّبَلَاءِ',
+)
 
 
-def test_the_name_of_the_author_keeps_clear_of_its_field(started):
+def book(ar_1, ar_2='', en='A Clear Exposition', author='Yaḥyā ibn Sharaf al-Nawawī', author_ar='يَحْيَى بْنِ شَرَفٍ النَّوَوِيِّ', **design):
+    return {'title': {'ar_1': ar_1, 'ar_2': ar_2, 'en': en}, 'people': {'author': author, 'author_ar': author_ar}, 'edition': {}, 'design': design}
+
+
+BOOKS = {
+    'one word': book('الْإِعْلَامُ', 'بِتَوْضِيحِ نَوَاقِضِ الْإِسْلَامِ', 'A Clear Exposition of the Nullifiers of Islam'),
+    'long': book(LONG[0], 'حَدِيثَانِ لِلتَّجْرِبَةِ', LONG[1]),
+    'long author': book(
+        'الْأَدَبُ الْمُفْرَدُ', '', 'Explanation of Kitāb al-Tawḥīd', 'Abū ʿAbd Allāh Muḥammad ibn Ismāʿīl ibn Ibrāhīm al-Bukhārī',
+        'أَبِي عَبْدِ اللَّهِ مُحَمَّدِ بْنِ إِسْمَاعِيلَ بْنِ إِبْرَاهِيمَ الْبُخَارِيِّ',
+    ),
+    'no author': book('مَجْمُوعُ الرَّسَائِلِ', 'الْجُزْءُ الْأَوَّلُ', 'A Collection of Short Treatises', '', ''),
+    'no Arabic title': book('', '', 'Notes on the Creed of the Early Muslims'),
+    'Urdu letters': book('سیرت النبی', 'پہلا حصہ', 'The Life of the Prophet', 'Shiblī Nuʿmānī', 'شبلی نعمانی'),
+}
+
+
+@pytest.mark.parametrize('hand', ['thuluth', 'naskh', 'kufi'])
+@pytest.mark.parametrize('name', list(BOOKS))
+def test_nothing_on_the_front_page_touches_a_frame(name, hand):
+    """it is measured on the finished page: no cell of the lettering lies on the gold or the silver of a frame"""
+    import numpy as np
+
+    from core.cover import Front
+    from core.khatt import bare
+
+    cfg = {**BOOKS[name], 'design': {'title_hand': hand}}
+    front = Front(cfg, 'English translation', FONTS, '', 90)
+    flat, raised = front.sheets()
+    frames = np.maximum(flat[..., 0], flat[..., 2])
+    assert (np.minimum(frames, raised) > 0.5).sum() == 0
+    # and every word of the title and of the name is there, in its order
+    said = ' '.join(bare(line.text) for line, *_ in front.lettering).replace('تَأْلِيفُ', ' ').split()
+    wanted = ' '.join((cfg['title']['ar_1'], cfg['title']['ar_2'], cfg['people']['author_ar'])).split()
+    assert said == wanted
+    assert raised.max() == 1
+
+
+def test_the_title_fills_its_field(monkeypatch):
+    """a short title is stacked and stretched until its field is full. One that leaves much of it free stands between two
+    crests"""
+    from core import cover
+    from core.khatt import bare
+
+    crests = []
+    draw = cover.A.crest
+    monkeypatch.setattr(cover.A, 'crest', lambda *a: (crests.append(a), draw(*a)))
+
+    def rows(*title, **design):
+        crests.clear()
+        front = cover.Front(book(*title, author='', author_ar='', **design), '', FONTS, '', 40)
+        front.compose()
+        return [bare(line.text) for line, *_ in front.lettering], min(front.free), len(crests), front.lettering
+
+    said, free, drawn, lines = rows('كِتَابُ الْعِلْمِ')
+    assert said == ['كِتَابُ', 'الْعِلْمِ'] and free < 8 and drawn == 2
+    assert all(line.strokes for line, *_ in lines)
+    said, free, drawn, lines = rows('تَحَدِّي أَهْلِ الْإِلْحَادِ', 'وَالطُّغْيَانِ')
+    assert said == ['تَحَدِّي', 'أَهْلِ الْإِلْحَادِ', 'وَالطُّغْيَانِ'] and free < 8 and drawn == 2
+    assert lines[0][1] == lines[1][1] > 1.3 * lines[2][1]  # the first part is the large one
+    said, free, drawn, lines = rows('الشَّرِيعَةُ', title_hand='kufi')
+    assert said == ['الشَّرِيعَةُ'] and free > 11 and drawn == 4
+
+
+def test_rows_end_where_it_reads_well():
+    from core.cover import rows_of
+
+    def rows(text, n):
+        return rows_of(text.split(), n, lambda w: len(w) + 1)
+
+    assert rows('ʿAbdullāh ibn ʿAbd al-Raḥmān al-Saʿd', 2) == ['ʿAbdullāh', 'ibn ʿAbd al-Raḥmān al-Saʿd']
+    assert rows('Aḥmad ibn ʿAbd al-Ḥalīm Ibn Taymiyyah', 2) == ['Aḥmad ibn ʿAbd al-Ḥalīm', 'Ibn Taymiyyah']
+    assert rows('The Book of Knowledge', 2) == ['The Book', 'of Knowledge']
+    assert rows('سُنَنُ أَبِي دَاوُدَ', 2) == ['سُنَنُ', 'أَبِي دَاوُدَ']
+    assert rows('One', 1) == ['One'] and rows('One', 2) is None
+
+
+@pytest.mark.parametrize(('hand', 'titles'), [('thuluth', (*TITLES, 'سُنَنُ أَبِي دَاوُدَ')), ('naskh', (*TITLES[1:4], 'بُلُوغُ الْمَرَامِ')), ('kufi', (*TITLES[1:4], 'تَحَدِّي أَهْلِ الْإِلْحَادِ'))])
+def test_no_vowel_sign_is_lost_on_the_front_page(hand, titles):
+    """on the page a row has neighbours and the edge of its field. All its signs have to be there all the same, inside the
+    field, each by its own letter, not between the letter and its dots or hamza, and without two strokes that look like
+    tanwin"""
+    import numpy as np
+
+    from core import khatt
+    from core.cover import INNER, UPPER, Front, Room
+
+    for title in titles:
+        words = title.split()
+        one, two = (' '.join(words[:2]), ' '.join(words[2:])) if len(words) > 2 else (title, '')
+        front = Front(book(one, two, author='', author_ar='', title_hand=hand), '', FONTS, '', 40)
+        front.compose()
+        page = Room([(0, 0), (1, 0), (1, 1)], 0)
+        inks = [page.ink(*row) for row in front.lettering]
+        for a, b in itertools.combinations(inks, 2):
+            assert not (a & b).any(), f'{title}: two rows touch'
+        rows = np.nonzero(np.any(inks, axis=(0, 2)))[0] * Room.STEP
+        assert INNER + 2 < rows[0] and rows[-1] < UPPER - 2, f'{title}: ink outside the field'
+        assert sum(len(line.signs) for line, *_ in front.lettering) == sum(c in khatt.SIGNS for c in title), title
+        for line, *_ in front.lettering:
+            for p in line.signs:
+                mine = [q for q in line.letters if q.at == p.at and q.kind == 'letter']
+                own, b = [q.box() for q in mine], p.box()
+                assert min(x[0] for x in own) - 0.06 < b[2] and b[0] < max(x[2] for x in own) + 0.06, f'{title}: {p.name} is not by its letter'
+                for q, x in zip(mine, own):
+                    for edge, _, small in q.islands():
+                        t = khatt.limits(edge)
+                        if (small or max(x[2] - x[0], x[3] - x[1]) < 0.3) and min(b[2], t[2]) - max(b[0], t[0]) > 0.25 * min(b[2] - b[0], t[2] - t[0]):
+                            assert (b[1] + b[3] > t[1] + t[3]) == p.over, f'{title}: {p.name} is between its letter and the dots or the hamza'
+            strokes = [p for p in line.signs if line.single(p)]
+            for p, q in itertools.combinations(strokes, 2):
+                a, b = p.box(), q.box()
+                shared = min(a[2], b[2]) - max(a[0], b[0])
+                over_each_other = shared > 0.3 * min(a[2] - a[0], b[2] - b[0]) and abs(a[1] + a[3] - b[1] - b[3]) / 2 < 0.28
+                assert not (p.over == q.over and over_each_other), f'{title}: {p.name} and {q.name} look like tanwin'
+
+
+def test_a_title_that_suits_no_sign_still_gives_a_page(monkeypatch):
+    """if no arrangement has room for every sign, the page is made all the same, and the search for one has an end"""
+    from core.cover import Front
+
+    seat = Front.seat
+    monkeypatch.setattr(Front, 'seat', staticmethod(lambda rows, room: (seat(rows, room)[0], False)))
+    front = Front(book('كِتَابُ الْعِلْمِ', author='', author_ar=''), '', FONTS, '', 40)
+    front.compose()
+    assert len(front.lettering) in (1, 2) and front.tries < 170
+
+
+def test_a_stroke_is_drawn_out_in_its_middle():
+    """its two ends stay as they are in the font, so that they meet the letters without a step"""
+    import numpy as np
+
+    from core import khatt
+
+    line = khatt.Line(THULUTH, 'الْإِلْحَادِ', want=3.2)
+    (stroke, long), = line.strokes
+    edge = khatt.outline(THULUTH, stroke.name)[0][0]
+    drawn = stroke.drawn(edge)
+    assert stroke.wide > 1.5 and len(drawn) > len(edge)
+    assert abs(np.ptp(drawn[:, 0]) - np.ptp(edge[:, 0]) - long * (stroke.wide - 1)) < 0.01
+    for end, sign in ((edge[:, 0].min(), 1), (edge[:, 0].max(), -1)):
+        there = drawn[:, 0].min() if sign == 1 else drawn[:, 0].max()
+        natural = {round(float(y), 3) for x, y in edge if abs(x - end) < 0.012}
+        kept = {round(float(y), 3) for x, y in drawn if abs(x - there) < 0.014}
+        assert natural <= kept
+
+
+def test_a_title_too_full_for_its_signs_is_made_smaller():
+    """the kasra under the last letters needs room under the row. It once stood in the English field instead"""
+    from core.cover import Front
+
+    front = Front(book('صَحِيحُ الْبُخَارِيِّ', author='', author_ar=''), '', FONTS, '', 40)
+    front.compose()
+    line, em, _, base = front.lettering[-1]
+    under = [p for p in line.signs if not p.over]
+    assert len(under) == 2 and all(base - p.box()[1] * em < 110 for p in under)
+
+
+def test_a_word_is_stretched_where_a_calligrapher_would_do_it():
+    from core import khatt
+
+    def between(text):
+        place = khatt.joints(text)[0][0]
+        base = [c for c in text[:place] if c not in khatt.SIGNS]
+        return base[-1] + text[place]
+
+    assert between('الْإِسْلَامِ') == 'سل'  # after the teeth of the seen
+    assert between('الْأُصُولِيَّةُ') == 'صو'  # after the loop of the sad
+    assert between('الْعَقِيدَةُ') == 'يد'  # before a last dal
+    assert between('كِتَابُ') == 'تا'  # before an alif
+    assert between('الْإِعْلَامُ') == 'عل'  # before lam alif
+    assert khatt.joints('اللَّهُ') == [] and khatt.joints('دَارُ') == []  # the name of Allah is not taken apart
+    assert between('الْعِـلْمِ') == 'عـ'  # a kashida in the settings decides it
+    natural = khatt.Line(THULUTH, 'الْإِعْلَامُ')
+    assert not natural.strokes
+    for want in (1.9, 2.2, 2.5):
+        line = khatt.Line(THULUTH, 'الْإِعْلَامُ', want=want)
+        assert abs(line.right - line.left - want) < 0.03 and len(line.strokes) == 1
+    # it is never drawn out beyond what looks natural, and the text stays what it was
+    far = khatt.Line(THULUTH, 'الْإِعْلَامُ', want=9)
+    assert far.right - far.left < 3.4 and far.text == 'الْإِعْلَامُ'
+
+
+@pytest.mark.parametrize('hand', ['thuluth', 'naskh', 'kufi'])
+def test_every_sign_stays_with_its_letter(hand):
+    """a sign on the wrong side of its letter, or by another letter, would be another word"""
+    from core import khatt, letters
+
+    path = str(SKILL / 'fonts' / khatt.HANDS[hand].font)
+    under = {n for c, n in letters.font(path).chars.items() if c in (0x650, 0x64D)}
+    look = khatt.HANDS[hand].look
+    count = 0
+    for text in TITLES:
+        line = khatt.Line(path, text, khatt.Look(**{**look, 'fill': False}), stroke=khatt.HANDS[hand].stroke)
+        before = [p.middle() for p in line.signs]
+        line.finish()
+        ink = line.grid.lay(line.letters, line.look.pen)
+        for p, (x0, y0) in zip(line.signs, before):
+            count += 1
+            x, y = p.middle()
+            if not line.look.seat:
+                assert (x, y) == (x0, y0), f'{text}: {p.name} is not where the font has it'
+                continue
+            own = [q.box() for q in line.letters if q.at == p.at]
+            assert own, f'{text}: a sign without a letter'
+            away = max(0, min(b[0] for b in own) - x, x - max(b[2] for b in own))
+            assert away < 0.25, f'{text}: {p.name} stands {away:.2f} away from its letter'
+            assert p.over == (p.name not in under), f'{text}: {p.name} is on the wrong side'
+            assert p.over or y < y0 + 0.06, f'{text}: {p.name} was moved up'
+            me = line.grid.lay([p], line.look.sign_pen)
+            others = line.grid.lay([q for q in line.signs if q is not p], line.look.sign_pen)
+            assert not (me & (ink | others)).any(), f'{text}: {p.name} touches other ink'
+        # no two signs have changed places
+        for (p, a), (q, b) in itertools.combinations(zip(line.signs, before), 2):
+            if line.look.seat and p.over == q.over and 0.05 < abs(a[0] - b[0]) < 0.9:
+                assert (p.middle()[0] - q.middle()[0]) * (a[0] - b[0]) > 0, f'{text}: {p.name} and {q.name} changed places'
+    assert count > 90
+
+
+def test_the_dots_of_a_letter_never_move():
+    """some fonts keep the dots as marks, like the vowel signs. A dot that moves makes another letter"""
+    from core import khatt, letters
+
+    path = str(SKILL / 'fonts' / 'Qahiri_400Regular.ttf')
+    F = letters.font(path)
+    line = khatt.Line(path, 'بَيْتٌ', khatt.Look(pull=0.0, gap=0.0)).finish()
+    dots = [p for p in line.letters if p.name in F.marks]
+    assert dots, 'this font has its dots as marks'
+    raw = {(n, at): (x / F.upem, y / F.upem) for n, x, y, at, _ in letters.shape(path, 'بَيْتٌ')}
+    for p in dots:
+        x, y = raw[p.name, p.at]
+        assert abs(p.y - y) < 1e-6 and abs(p.x - x) < 1e-6
+
+
+def test_ornaments_fill_a_large_title_and_leave_small_lines_alone():
+    from core.cover import Front
+
+    front = Front(BOOKS['one word'], '', FONTS, '', 60)
+    front.compose()
+    title, second = front.lettering[0][0], front.lettering[1][0]
+    assert 12 < len(title.ornaments) < 60 and not second.ornaments
+    line = title
+    for p in line.ornaments:  # between the two straight lines, and on nothing else
+        x0, y0, x1, y1 = p.box()
+        assert y1 < line.top + 0.02 and y0 > line.foot - 0.02
+        assert not (line.grid.lay([p]) & (line.ink | line.grid.lay(line.signs, line.look.sign_pen))).any()
+    assert any(p.name == 'NameMe.715' for p in line.ornaments), 'the ain has no small ain under it'
+
+
+def test_the_title_can_stand_in_a_font_of_the_person(started, tmp_path, monkeypatch):
+    import tempfile
+
     from core.book import Book
-    from core.cover import Front, front_page
-    from core.letters import Line
+    from core.cover import front_page
 
-    cfg = Book(str(put_text(started))).cfg
-    fonts = str(SKILL / 'fonts')
-    front = Front(cfg, '', fonts)
-    word = Line(front.NASKH, 'تَأْلِيفُ', 12)
-    mid, small = 100.0, front.BY_TALL
-    under = mid - small / 2 + 3.4 + word.height  # where the ink of the small word ends
-    a, b = front.BY - 2, small / 2 - 1.9  # the inner line of the field
-    short = 'عَبْدِ الْعَزِيزِ بْنِ مَرْزُوقٍ الطَّرِيفِيِّ'
-    long = 'أَبِي عَبْدِ اللَّهِ مُحَمَّدِ بْنِ إِسْمَاعِيلَ بْنِ إِبْرَاهِيمَ الْبُخَارِيِّ'
-    size = {}
-    for name in (short, long):
-        line, base = front.author_name(name, mid, small, word, under)
-        size[name] = line.size
-        for x, top, foot in line.columns():
-            half = b * (1 - min(1.0, abs(x) / a) ** 2.6) ** (1 / 2.6)
-            assert mid - half < base - top and base - foot < mid + half, 'the name touches the rim of its field'
-            if abs(x) <= word.width / 2:
-                assert base - top > under + 1, 'the name touches the small word over it'
-    assert size[long] < size[short]
-    # a book that names no author has a front page without that field
-    whole = front_page(cfg, '', fonts)
-    cfg['people']['author'] = cfg['people']['author_ar'] = ''
-    bare = front_page(cfg, '', fonts)
-    assert bare.startswith('<svg') and len(bare) < len(whole)
+    monkeypatch.setattr(tempfile, 'tempdir', str(tmp_path))
+    to = put_text(started)
+    draw = lambda: front_page(Book(str(to)).cfg, '', FONTS, str(to), 60)
+    usual = draw()
+    assert usual[:3] == b'\xff\xd8\xff'  # a JPEG picture
+    assert len(list((tmp_path / 'arabic-front-pages').iterdir())) == 1 and draw() == usual  # it is kept for the next time
+    settings = (to / 'book.toml').read_text(encoding='utf-8')
+    (to / 'book.toml').write_text(re.sub(r'(?m)^title_font = .*$', 'title_font = "mine.ttf"', settings), encoding='utf-8')
+    assert draw() == usual  # the file is not there
+    shutil.copy(SKILL / 'fonts' / 'ScheherazadeNew_700Bold.ttf', to / 'mine.ttf')
+    own = draw()
+    assert own != usual
+    (to / 'mine.ttf').write_bytes(b'this is not a font')
+    assert draw() == usual  # a file that cannot be used
+    for line in 'title_hand = "naskh"', 'front_colour = "#0E3B2E"':
+        key = line.split(' ')[0]
+        (to / 'book.toml').write_text(re.sub(rf'(?m)^{key} = .*$', line, settings), encoding='utf-8')
+        assert draw() != usual
+    (to / 'book.toml').write_text(re.sub(r'(?m)^front_colour = .*$', 'front_colour = "green"', settings), encoding='utf-8')
+    assert draw()[:3] == b'\xff\xd8\xff'  # a word that is no colour: the usual red

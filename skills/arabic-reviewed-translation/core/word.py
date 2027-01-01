@@ -20,7 +20,7 @@ from . import ornament as O
 from .arabic import strip
 from .book import NOTE_MARK, clean
 from .fit import Fit
-from .pdf import contents
+from .pdf import BASMALA, contents
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FONTS = os.path.join(HERE, '..', 'fonts')
@@ -319,13 +319,8 @@ class Word:
         self.png = dict(zip(wanted, O.pictures(wanted)))
         try:  # the front page is the same picture as in the PDF
             c = self.b.cfg
-            png = O.pictures([cover.front_page(c, c['edition'].get('state', ''), FONTS, self.b.dir)], 220)[0]
-            from PIL import Image
-
-            small = io.BytesIO()  # as a photograph it is a sixth of the size, and the fine lines stay clean
-            Image.open(io.BytesIO(png)).convert('RGB').save(small, 'JPEG', quality=91, optimize=True)
-            self.front = small.getvalue()
-        except Exception:  # the letters cannot be drawn as outlines here: the plain title page
+            self.front = cover.front_page(c, c['edition'].get('state', ''), FONTS, self.b.dir)
+        except Exception:  # it cannot be drawn here: the plain title page
             self.front = None
 
     def pic(self, name, w, before=0, after=0, keep=False):
@@ -547,13 +542,13 @@ class Word:
         if self.front:
             says = ', '.join(x for x in (strip(T.get('ar_1', '') + ' ' + T.get('ar_2', '')).strip(), T['en'], P['author']) if x)
             self.whole_page(self.front, says)
-            if E.get('source'):  # the edition has the next page to itself, as in the PDF
-                p = self.p(A.CENTER, 0, 0)
-                p.paragraph_format.page_break_before = True
-                p.paragraph_format.space_before = Pt(430)
-                for k, x in enumerate(E['source']):
-                    q = p if k == 0 else self.p(A.CENTER, 0, 0, 14)
-                    self.en(q, x, size=9.5)
+            # the basmala and the edition have the next page to themselves, as in the PDF
+            p = self.p(A.CENTER, 124, 0, 64, bidi=True)
+            p.paragraph_format.page_break_before = True
+            self.run(p, BASMALA, QF, 33, rtl=True)
+            source = E.get('source', [])
+            for k, x in enumerate(source):  # its last line stands at the foot of the page, which is 541 points high
+                self.en(self.p(A.CENTER, 0 if k else max(20, 541 - 188 - 12 - 14 * len(source)), 0, 14), x, size=9.5)
             return
 
         def L(t, size, line, after=0, before=0, bold=False, color=None, arabic=False, wide=0):

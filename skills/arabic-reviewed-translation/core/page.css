@@ -65,7 +65,7 @@ h3{font-size:12.6pt;margin:0;hyphens:none}
 .ia{font-family:Sch;font-weight:bold;font-size:16.5pt;line-height:1.1;direction:rtl;white-space:nowrap}
 .end{text-align:center;margin:8mm 0 0;break-before:avoid}.end img{width:44mm}
 .date{text-align:right;margin:5mm 0 0}
-.cover{page:cover;position:relative;width:170mm;height:240mm;break-after:page;overflow:hidden}.cover svg{position:absolute;left:0;top:0}
+.cover{page:cover;position:relative;width:170mm;height:240mm;break-after:page;overflow:hidden}.cover img{position:absolute;left:0;top:0;width:170mm;height:240mm}
 .said{position:absolute;left:40mm;top:120mm;width:90mm;font-size:4pt;line-height:1.2;color:transparent;text-align:center}
 .front{page:front;height:212mm;position:relative;break-after:page}
 .band{position:absolute;left:0;top:0;width:26mm;height:212mm}

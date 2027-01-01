@@ -40,9 +40,18 @@ A sharp photo or a scan at 300 dpi is best. In a test with printed pages that we
 
 ## The front page
 
-![The front page of a translation, black and gold, with the title in Arabic and in English](front.png)
+![Three front pages with different titles and colours, drawn as leather bindings with gold and silver foil, with the title in Arabic calligraphy and in English](front.jpg)
 
-The PDF and the Word file open with the same front page: black and gold, with the title and the author in Arabic and in English. The Arabic title is drawn from the outlines of the letters in the Amiri typeface and given a gold finish, so it looks the same in every program. Every vowel sign is set by its own letter, and the names keep clear room to the rims of their fields. It is a typeface and not the hand of a calligrapher. If you own a thuluth font, attach the font file and say that it is for the title, and the front page is drawn with it. You can also name another colour for the field behind the title.
+The PDF and the Word file open with the same front page. It is drawn as an Arabic binding: black leather with a grain, foils of gold, silver and red pressed into it, a border of arabesque, and the title standing up in gold, in Arabic and in English. Nothing in it is a stock picture. The ornament, the leather and the foil are all computed when the book is made.
+
+The Arabic title is set the way a calligrapher sets a title, in the thuluth of Ali Moshref:
+
+- a word is stretched where a calligrapher would do it, for example after the teeth of a seen, until it fills its field. A kashida (ـ) in the title says where, if you want to decide it yourself;
+- the words are moved together until they lock into each other, and the strokes are made heavier along the edge of the pen;
+- every vowel sign stands by its own letter, on its own side and in its own order, and the holes between are filled with the small signs that calligraphers use for this;
+- a title is broken into the rows that fill its field best, and made smaller until every letter and every vowel sign has its place.
+
+You can ask for naskh or kufi in place of thuluth, for another colour in place of the red (green, navy and brown look well), or attach a font file of your own for the title. The letters come from a font and their arrangement from a program, so it is not the work of a calligrapher. For a printed edition a calligrapher is still the better choice.
 
 ## English that reads as English
 
@@ -66,4 +75,4 @@ The code and the instructions are under the [MIT licence](LICENSE). You can use 
 
 ## If you change the code
 
-`SKILL.md` and `how-to-translate.md` tell the AI what to do. `engine.py` has the commands, and `core` has one file for each job: `scan.py` for pictures, `ocr.py` for the machine reading, `shamela.py` and `trace.py` for looking things up, `book.py` for the text files, `audit.py` for the checks, `decisions.py` and `excel.py` for the questions and answers, `pdf.py` and `word.py` for the finished book, `cover.py` and `letters.py` for the front page. `python -m pytest tests` runs everything on a small example, which takes about six minutes.
+`SKILL.md` and `how-to-translate.md` tell the AI what to do. `engine.py` has the commands, and `core` has one file for each job: `scan.py` for pictures, `ocr.py` for the machine reading, `shamela.py` and `trace.py` for looking things up, `book.py` for the text files, `audit.py` for the checks, `decisions.py` and `excel.py` for the questions and answers, `pdf.py` and `word.py` for the finished book, `cover.py` for the front page, with `khatt.py` and `letters.py` for its lettering, `arabesque.py` for its ornament and `foil.py` for the leather and the gold. `python -m pytest tests` runs everything on a small example, which takes about six minutes.
