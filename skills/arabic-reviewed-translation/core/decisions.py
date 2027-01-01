@@ -105,6 +105,20 @@ def notes_of(answers):
     return '; '.join(note for _, _, note in answers if note)
 
 
+def words_of(answer, options):
+    """an answer as people read it: the words of the suggestion in place of its number"""
+    number = int(answer) if re.fullmatch(r'[1-9]', answer) else 0
+    return options[number - 1] if options and 0 < number <= len(options) else answer
+
+
+def said_by(answers, options):
+    """who said what, in one line"""
+    return '; '.join(
+        (f'{who} is not sure' if a == '?' else f'{who}: “{words_of(a, options)}”') + (f' ({note})' if note else '')
+        for who, a, note in answers
+    )
+
+
 def cut(t, n, end):
     """the end or the beginning of a long text"""
     if len(t) <= n:
@@ -282,10 +296,7 @@ class Answers:
                 self.too_late(L, before.get(key), shown.get(key))
                 continue
             answers = {a for _, a, _ in L}
-            said = '; '.join(
-                who + (' is not sure' if a == '?' else f' chose {a}') + (f': {note}' if note else '')
-                for who, a, note in L
-            )
+            said = said_by(L, shown.get(key) or [clean(q.items[0][1].used)] + [say_(o) for o in q.options])
             if len(answers) > 1 or '?' in answers:
                 self.leave_open(q, said)
                 continue
@@ -314,14 +325,13 @@ class Answers:
 
     def too_late(self, L, row, options):
         """an answer for a question that is not open: nobody may lose their answer without being told"""
-        words = lambda a: options[int(a) - 1] if options and re.fullmatch(r'[1-9]', a) and int(a) <= len(options) else a
         answers = {a for _, a, _ in L}
-        said = '; '.join(f'{who}: “{words(a)}”' + (f' ({note})' if note else '') for who, a, note in L)
+        said = said_by(L, options)
         if row:
             if answers == {row['answer']}:
                 return  # the same as what was decided
             self.messages.append(
-                f'No. {row["no"]} was settled on {row["date"]} by {row["who"]} as “{words(row["answer"])}”. Now there is '
+                f'No. {row["no"]} was settled on {row["date"]} by {row["who"]} as “{words_of(row["answer"], options)}”. Now there is '
                 f'another answer, {said}. The text was left as it is. Tell the person that the two differ, and ask '
                 'which one should stand'
             )

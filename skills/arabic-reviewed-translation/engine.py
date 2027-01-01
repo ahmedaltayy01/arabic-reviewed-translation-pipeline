@@ -12,6 +12,7 @@ The work itself is in the folder core:
     trace.py      looks quotations up in the works they come from
     decisions.py  open questions, and how an answer goes into the text
     excel.py      the Excel that people fill in
+    group.py      a book that a group reviews together in Google Drive
     pdf.py        the PDF          word.py  the Word file
     project.py    starting, saving and opening a book
 """
@@ -29,7 +30,7 @@ sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
-from core import project  # noqa: E402
+from core import group, project  # noqa: E402
 from core.project import name, output, progress, rel  # noqa: E402
 
 PORTION = 12  # pages that are prepared at once
@@ -47,6 +48,8 @@ HELP = """
   review NAME                 the working PDF and the Excel sheet that goes with it
   answer FILE.xlsx [FILES]    the sheet came back: the text is changed. With --unfinished, empty cells stay open
   answer NAME 3=2 7="words"   the same for answers that were written in the chat. With "rest", all others are kept
+  share NAME                  a group reviews the book together in Google Drive. "share NAME off" ends it
+  status FILE.xlsx            how far the group is with its sheet
   done NAME                   the work that came out of the answers is finished
   covers NAME                 a picture of the front pages to choose from, when the review is done
   cover NAME green naskh      the front page that the person chose: red, green or brown, in thuluth or naskh
@@ -185,10 +188,14 @@ def prepare(b, numbers, again=''):
 
 
 def listed(numbers):
-    """3 to 7, or 3, 9, 12"""
-    if len(numbers) > 2 and numbers[-1] - numbers[0] == len(numbers) - 1:
-        return f'{numbers[0]} to {numbers[-1]}'
-    return ', '.join(map(str, numbers))
+    """3 to 7, or 3, 9, 12 to 15"""
+    runs = []
+    for x in numbers:
+        if runs and x == runs[-1][-1] + 1:
+            runs[-1].append(x)
+        else:
+            runs.append([x])
+    return ', '.join(f'{r[0]} to {r[-1]}' if len(r) > 2 else ', '.join(map(str, r)) for r in runs)
 
 
 def say_what_next(b):
@@ -368,20 +375,30 @@ def review(args):
     crops = project.printed_lines(b, Q)
     found = trace.remembered(b)
     links = {q.key: x for q in Q if (x := trace.source_of(found, *q.items[0]))}
-    sheet = excel.write(b, Q, on_page, where, project.pack(b), output(b, '-review.xlsx'), before, crops, links)
+    together = group.turn(b)
+    sheet = output(b, '-group.xlsx' if together else '-review.xlsx')
+    excel.write(b, Q, on_page, where, project.pack(b), sheet, before, crops, links, together)
 
     hard, important = (sum(q.level in x for q in Q) for x in ('R', 'RA'))
     part = f'pages {first} to {following - 1} of {last} are' if following <= last else 'the book is'
-    print(
-        '\nGive the person '
-        + (f'these two files: {rel(file)} and {rel(sheet)}' if file else f'this file: {rel(sheet)}')
-    )
-    print(
-        f'Say in two or three sentences: {part} translated. The Excel has two parts: {count(len(Q), "decision")} to '
-        f'review, {important} important, and the glossary that the book uses. Pick from the yellow cells or type your own '
-        'words, leave a cell empty if the suggestion is right, and upload the Excel here when it is done. It can be shared '
-        'and filled in together.'
-    )
+    if together:
+        say_group(b, file, sheet, len(Q))
+        print(
+            f'\nSay to the person in two or three sentences: {part} translated, and the sheet for the group is in the folder. '
+            f'It has {count(len(Q), "decision")}, {important} important, and the glossary that the book uses. When the group '
+            'is done, they write it here, or give the link of the sheet in a new chat.'
+        )
+    else:
+        print(
+            '\nGive the person '
+            + (f'these two files: {rel(file)} and {rel(sheet)}' if file else f'this file: {rel(sheet)}')
+        )
+        print(
+            f'Say in two or three sentences: {part} translated. The Excel has two parts: {count(len(Q), "decision")} to '
+            f'review, {important} important, and the glossary that the book uses. Pick from the yellow cells or type your own '
+            'words, leave a cell empty if the suggestion is right, and upload the Excel here when it is done. To fill it in '
+            'as a group, write "share this with my group".'
+        )
     F = [r for _, r, same in trace.trace(b, ask=False)[0] if not same]
     if F and all(r and r['by'] == 'Shamela' for r in F):
         there = sum(r['found'] >= 0.5 for r in F)
@@ -405,20 +422,115 @@ def review(args):
         print('No PDF could be made here, so the page numbers are those of the Arabic.')
     if following <= last:
         print(f'Say also: write "go on" for the next pages. Then run: {command("pages " + n)}')
+    if together:
+        print(
+            f'When the group is done, close the sheet, download a copy of it and run: {command("answer FILE.xlsx")}\n'
+            f'If the person asks how far the group is: {command("status FILE.xlsx")}'
+        )
+        return
     print(f'When the Excel comes back, in this chat or in another one, run: {command("answer FILE.xlsx")}')
+
+
+# ---------------------------------------------------------------- a group that works in Google Drive
+def share(args):
+    """a group reviews this book together from now on, or, with "off", one person does it alone again"""
+    b = open_book(args[0])
+    if len(args) > 1 and args[1] == 'off':
+        group.set_turn(b, 0)
+        print('The book is reviewed by one person again.')
+    elif not group.turn(b):
+        group.set_turn(b, 1)
+    review([name(b)])
+
+
+def say_group(b, pdf, sheet, n):
+    """the files of this round for the folder of the group"""
+    k = group.turn(b)
+    titles = group.review_titles(b, k)
+    say_uploads(b, [(f, title) for f, title in zip((pdf, sheet), titles) if f])
+    print(
+        'If a sheet of this book that is still open lies in the folder, do not put these files in yet. Take its answers '
+        f'first, so that nobody loses one: {command("answer FILE.xlsx --unfinished")}'
+    )
+    say_message(group.message(b, k, n, bool(pdf)))
+
+
+def say_message(lines):
+    print('Then give the person this message for the group, in their language and with the links in it:\n')
+    print('\n'.join('  ' + line for line in lines))
+
+
+def say_uploads(b, items):
+    lines, large = group.uploads(items)
+    print(
+        '\nPut these files into the folder of the group in Google Drive, as SKILL.md says under "Working together in a '
+        f'group". The book has its own folder in there: {group.title(b)}\n'
+        f'If this chat has no tools for Google Drive, the person connects it first: [Connect Google Drive]({group.CONNECT})'
+    )
+    print('\n'.join(lines))
+    if large:
+        files = ', '.join(map(rel, large))
+        print(f'Give the person {files} and ask them to drag it into the folder of the book.')
+
+
+def say_forgotten(numbers, files):
+    print(
+        f'\nNobody has looked at No. {listed(numbers)} yet: no answer and no name. Nothing was changed.\n'
+        'Ask the person one thing: take the first suggestion there, or let the group go on?\n'
+        f'  Take it: {command(f"answer {files} --rest")}\n'
+        f'  Use the answers so far and ask the others again: {command(f"answer {files} --unfinished")}\n'
+        '  The group goes on: open the sheet again if you have closed it, and wait.'
+    )
+
+
+def standing(file):
+    """how far a group is with its sheet"""
+    from core import excel
+    from core.decisions import said_by
+
+    if not os.path.exists(file):
+        sys.exit(f'This file was not found: {file}')
+    about = excel.about(file)
+    if not about:
+        sys.exit(f'This is not a sheet of this pipeline: {file}')
+    k, number = excel.group_of(file)
+    decisions, _, words, other, _, blank, options = excel.read(file)
+    numbers = lambda keys: 'No. ' + listed(sorted(number[x] for x in keys))
+    print(f'{about[0]}' + (f', round {k}' if k else '') + f': {len(decisions)} of {count(len(number), "decision")} looked at.')
+    people, agreed, apart = {}, [], []
+    for key, L in decisions.items():
+        for who, _, _ in L:
+            people.setdefault(excel.same(who), (who, set()))[1].add(key)
+        answers = {a for _, a, _ in L}
+        if len(answers) > 1 or '?' in answers:
+            apart.append(key)
+        elif len(L) > 1:
+            agreed.append(key)
+    for who, keys in sorted(people.values(), key=lambda x: (-len(x[1]), x[0])):
+        print(f'  {who}: {numbers(keys)}')
+    for title, keys in ('nobody yet', blank), ('two people agree', agreed):
+        if keys:
+            print(f'  {title}: {numbers(keys)}')
+    for key in sorted(apart, key=number.get):
+        print(f'  not settled, No. {number[key]}: {said_by(decisions[key], options[key])}')
+    if words or other:
+        names = ', '.join(dict.fromkeys([w[2] for w in words] + [o[3] for o in other]))
+        print(f'  other changes: {len(words)} in the glossary, {len(other)} in the text ({names})')
+    print('Nothing was changed. Tell the person in two or three sentences how far the group is.')
 
 
 def answers_from_sheets(files, unfinished):
     """-> book, decisions, corrections, words of the glossary, anything else, the suggestions as the sheets show them,
-    and the keys that nobody answered.
+    the keys that nobody answered, and for the sheet of a group its round and the numbers that nobody has looked at.
 
     Several people can fill in copies of one sheet, each a part of it. So an empty cell is no vote: where somebody
     answered, the answers count, and the people who left the cell empty do not stand against them. A cell that
-    everybody left empty means that the suggestion is right, unless the sheets are not finished yet"""
+    everybody left empty means that the suggestion is right, unless the sheets are not finished yet. In the sheet of a
+    group everybody puts a name beside what was looked at, so there an empty row may also have been forgotten"""
     from core import excel
 
     b, decisions, corrections, words, other = None, {}, {}, [], []
-    empty, shown = set(), {}
+    empty, shown, number, together = set(), {}, {}, 0
     for file in files:
         if not os.path.exists(file):
             sys.exit(f'This file was not found: {file}')
@@ -434,15 +546,19 @@ def answers_from_sheets(files, unfinished):
         print(f'{os.path.basename(file)}: {count(cells, "cell")} filled in')
         empty |= blank
         shown |= options
+        turn, numbers = excel.group_of(file)
+        if turn:
+            number, together = number | numbers, max(turn, together)
         for total, one in ((decisions, d), (corrections, c)):
             for k, v in one.items():
                 total.setdefault(k, []).extend(v)
         words += w
         other += o
     nobody = set() if unfinished else empty - set(decisions)
+    forgotten = sorted(number[key] for key in nobody if key in number)
     for key in nobody:
         decisions[key] = [('the reader', '1', '')]
-    return b, decisions, corrections, words, other, shown, nobody
+    return b, decisions, corrections, words, other, shown, nobody, together, forgotten
 
 
 def answers_from_chat(b, args):
@@ -471,12 +587,16 @@ def answer(args):
     from core import audit
     from core.decisions import Answers, change_words, table
 
-    unfinished = '--unfinished' in args
-    args = [x for x in args if x != '--unfinished']
+    unfinished, rest = '--unfinished' in args, '--rest' in args
+    args = [x for x in args if x not in ('--unfinished', '--rest')]
     sheets = [x for x in args if x.lower().endswith('.xlsx')]
-    shown, nobody = {}, set()
+    shown, nobody, together = {}, set(), 0
     if sheets:
-        b, decisions, corrections, words, other, shown, nobody = answers_from_sheets(sheets, unfinished)
+        b, decisions, corrections, words, other, shown, nobody, together, forgotten = answers_from_sheets(
+            sheets, unfinished
+        )
+        if forgotten and not rest:
+            return say_forgotten(forgotten, ' '.join(shlex.quote(x) for x in sheets))
     else:
         b = open_book(args[0])
         decisions, corrections, words, other = answers_from_chat(b, args[1:]), {}, [], []
@@ -495,6 +615,9 @@ def answer(args):
         print('  ' + line)
     for line in a.still_open:
         print('  still open: ' + line)
+
+    if together and together == group.turn(b):  # and not when a sheet of an earlier round comes late
+        group.set_turn(b, together + 1)
 
     b = open_book(name(b))  # what was found right before stays right, although the text around it has changed
     found = [(p.id, x.id, what, key) for p in run_checks(b, tracing=False) for x, what, key in p.finds if x]
@@ -619,11 +742,16 @@ def build(args):
     faults = [what for p in run_checks(b, tracing=False, built=can_check) if p.id == '19' for _, what, _ in p.finds]
     still_open = any(f.open for _, f in b.flags())
     if not still_open:
-        made.append(excel.write(b, [], {}, where, project.pack(b), output(b, '-review.xlsx')))
+        made.append(excel.write(b, [], {}, where, project.pack(b), output(b, '-review.xlsx'), group=group.turn(b)))
         if os.path.exists(output(b, '-working.pdf')):
             os.remove(output(b, '-working.pdf'))
 
     print('\nGive the person these files: ' + ', '.join(map(rel, made)))
+    together = group.turn(b)
+    if together and not still_open:
+        titles = group.final_titles(b)
+        say_uploads(b, [(f, titles[os.path.splitext(f)[1].lower()]) for f in made])
+        say_message(group.last_message(b, made))
     if faults:
         print('First look at this, something in the files is not right:')
         for line in faults[:20]:
@@ -645,12 +773,18 @@ def build(args):
             f'Say also: words that nobody could read stand as […], from page {", ".join(dict.fromkeys(gaps))} of the Arabic. '
             'A clearer picture of the page would close the gap.'
         )
-    print('Say also: to change something later, write it into this Excel and upload it again, in any chat.')
+    print(
+        'Say also: to change something later, write it into the sheet in the folder and give its link, in any chat.'
+        if together
+        else 'Say also: to change something later, write it into this Excel and upload it again, in any chat.'
+    )
     if following > last and not chosen(b):
         print(f'The person has not chosen the front page yet. The choice is shown by {command("covers " + name(b))}')
 
 
 def status(args):
+    if args[0].lower().endswith('.xlsx'):
+        return standing(args[0])
     b = open_book(args[0])
     n = name(b)
     first, last, done_, following = progress(b)
@@ -800,8 +934,8 @@ def quotes(args):
     print(f'Give the person this file: {rel(file)}. Each quotation has a link to its page in Shamela.')
 
 
-COMMANDS = (start, add, pages, check, fine, find, lookups, found, quotes, review, answer, done, covers, cover, build, status)
-COMMANDS = {f.__name__: f for f in COMMANDS}
+COMMANDS = (start, add, pages, check, fine, find, lookups, found, quotes, review, share, answer, done, covers, cover)
+COMMANDS = {f.__name__: f for f in (*COMMANDS, build, status)}
 
 
 def main(args):

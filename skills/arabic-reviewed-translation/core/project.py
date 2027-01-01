@@ -404,5 +404,8 @@ def cut_line(picture, box, to):
     im = im.crop((max(0, x1 - 20), max(0, y1 - room), min(im.size[0], x2 + 20), min(im.size[1], y2 + room)))
     if im.size[0] > 1100:
         im = im.resize((1100, round(im.size[1] * 1100 / im.size[0])), Image.LANCZOS)
+    im = im.point(lambda v: (v + 14) // 17)  # sixteen shades show the line as well, in far less room
+    small = Image.frombytes('P', im.size, im.tobytes())
+    small.putpalette([shade * 17 for shade in range(16) for _ in 'rgb'])
     os.makedirs(os.path.dirname(to), exist_ok=True)
-    im.save(to, optimize=True)
+    small.save(to, optimize=True, bits=4)

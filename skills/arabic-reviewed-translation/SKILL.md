@@ -1,11 +1,11 @@
 ---
 name: arabic-reviewed-translation
-description: Translates Arabic books, PDFs and scans into English, checks their quotations in Shamela, and gives a working PDF and an Excel of word choices to review. Use it to translate an Arabic book or article, or when its review Excel (a file ending in -review.xlsx) comes back.
+description: Translates Arabic books, PDFs and scans into English, checks their quotations in Shamela, and gives a working PDF and an Excel of word choices to review. Use it to translate an Arabic book or article, when its review Excel (a file ending in -review.xlsx) comes back, or when a group fills in that review together in Google Drive.
 ---
 
 # Arabic Reviewed Translation Pipeline
 
-The person attaches an Arabic book (a PDF, or pictures of the pages). You translate it and give back two files: a **working PDF** in which the doubtful words are coloured and numbered, and an **Excel** with two parts. **Review decisions** holds each of these words with your suggestions to pick from, and **Glossary** holds the words that are translated in the same way in the whole book. People check the PDF and the Excel against each other, alone or together. The Excel is uploaded again, you change the text, and the book is finished.
+The person attaches an Arabic book (a PDF, or pictures of the pages). You translate it and give back two files: a **working PDF** in which the doubtful words are coloured and numbered, and an **Excel** with two parts. **Review decisions** holds each of these words with your suggestions to pick from, and **Glossary** holds the words that are translated in the same way in the whole book. People check the PDF and the Excel against each other, alone or as a group in Google Drive. The Excel is uploaded again, you change the text, and the book is finished.
 
 You do all of the work. The person only attaches the book, fills in the Excel and uploads it.
 
@@ -27,7 +27,7 @@ The engine is `engine.py` in the folder of this file. Run it from your working f
 3. Open the picture of every prepared page, type out the Arabic, read the chapter as a whole, translate it, compare the English with the Arabic once more, and write the text files. This is the real work. Do every page.
 4. `check NAME`. It also looks the quotations up in Shamela, which takes about two seconds for each. Repair what it finds until nothing is left.
 5. `pages NAME` prepares the next pages. Repeat steps 3 and 4 until the whole book is done, without asking in between.
-6. `review NAME` makes the working PDF and the Excel. Hand over both, say in two or three sentences what to do, and stop.
+6. `review NAME` makes the working PDF and the Excel. Hand over both, say in two or three sentences what to do, and stop. If a group is to fill in the Excel together, run `share NAME` instead.
 7. When the Excel comes back, `answer FILE.xlsx` changes the text and the glossary. Do the work that it leaves for you (a changed glossary word has to be carried through the whole book), then `done NAME`. If something is still open, it makes a new and short Excel with only that. Hand it over.
 8. When the whole book is reviewed, the person chooses the front page. The engine makes one picture of the six that there are. Show it, ask in one message for the colour (red, green or brown) and the script (thuluth or naskh), with buttons if this chat has them, and stop. Then `cover NAME green naskh` makes the final PDF, the Word file and the Excel. Hand over all files that it names. Ask this once for a book. If the person has already said what they want, or does not mind, do not ask: red and thuluth are the usual ones.
 
@@ -52,6 +52,33 @@ Without either, use web search for what matters most. `review` tells you what to
 If the chat has the Quran connector (tools like `fetch_tafsir` and `fetch_translation`), it helps when the meaning of a verse is in doubt. The wording of the verses is checked by the engine already.
 
 If the person asks where the quotations come from, `quotes NAME` makes a list of all of them with links.
+
+## Working together in a group
+
+Several people can fill in one sheet at the same time, in a folder of Google Drive that they share. Only the person in this chat needs Claude. The others open a link and have nothing to install. Do this when the person says that they work as a group, for example "share this with my group", or gives the link of a folder in Google Drive. `review` mentions it, so do not offer it again.
+
+**To share a book:**
+
+1. Look whether this chat has the connector of Google Drive: tools with names like `create_file` and `download_file_content`. If tools have to be loaded first, search for "google drive". If they are not there, give the person this link and wait for "go on": [Connect Google Drive](https://claude.ai/directory/b89f7865-a755-4f86-8062-c3bd651740ce). They click Connect and choose their Google account. It is needed only once, and only for the person in this chat.
+2. Every group has a folder of its own, so ask for it, unless the person has given the link already: "Paste the link of your group's folder in Google Drive." The part behind `folders/` is its ID. If they have none yet, make one with `create_file`.
+3. Look at the folder with `get_file_metadata` and `get_file_permissions`. You must be able to add files, and the others must be able to edit. If not, tell the person what to change in Google Drive: Share, General access, Anyone with the link, Editor. You cannot decide this for them.
+4. `share NAME` makes the files and prints for each of them what belongs into `create_file`. Make a folder with the title of the book inside the folder of the group, if it is not there yet, and put the files into it. `base64Content` names the file instead of holding it, so copy it as it is. If `create_file` does not take files in this way, or a file is too large, the person drags it into the folder.
+5. Give the person the message that `share` prints, to send to the group, with the links in it. Leave out the `?` in a link and what follows it. Say in one sentence who can open and change the files. With "Anyone with the link" that is everybody who gets the link.
+
+**When the group is done,** in this chat, or in a new one with the link of the sheet:
+
+1. Close the sheet, so that nobody goes on in it while you work: `update_file` with `readOnly: true`. If Google refuses this, because somebody else has made the sheet, go on without it.
+2. Download a copy of it with `download_file_content` and the `exportMimeType` `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`, as a file if the tool offers that. If you have the link of a folder, take the newest sheet in it that is not closed.
+3. Run `answer FILE.xlsx` and go on as with any Excel. If it says that nobody has looked at some of the rows, ask the one question that it names. If the group goes on, open the sheet again with `readOnly: false`.
+4. What comes next, a short sheet for what is still open or the finished book, goes into the same folder of the book. It is the `parentId` of the sheet. If a file there has the same title, write "(old)" behind the title of the old one.
+
+`status FILE.xlsx` says how far the group is and where two people differ. It needs a fresh copy of the sheet too, but do not close the sheet for it. If people have written comments beside the cells, `read_file_content` with `includeComments: true` shows them. They count as notes in the sheet.
+
+**The Drive belongs to the person.** Private things may be in it, so open the folder of the group and nothing else. Do not search the Drive. List a folder with `search_files` and `parentId = 'ID'`, until there is no `nextPageToken`. Change only the files that you have made for this book, and delete nothing. Keep the link of the folder out of the book and its files, because whoever has it can change what is in there.
+
+**Without the connector** the person drags the working PDF and the Excel into the folder, opens the Excel there with Google Sheets, and sends the link of it to the group. At the end they choose File, Download, Microsoft Excel, and attach that file here.
+
+If the person wants to go on alone, run `share NAME off`.
 
 ## Poor scans
 

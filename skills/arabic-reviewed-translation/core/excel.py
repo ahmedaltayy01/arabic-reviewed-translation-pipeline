@@ -5,6 +5,9 @@ book as a packed zip, so that the Excel alone is enough to go on in another chat
 
 The look is kept quiet on purpose: white rows, thin lines between them, and only one tinted column, the one to
 fill in.
+
+A group fills in one sheet together, in Google Sheets. Its sheet has room for a second opinion beside every answer,
+because two people who differ must not write over each other.
 """
 
 import base64
@@ -34,6 +37,8 @@ CHOICE, CHANGE = 'Your choice', 'Change it to'
 UNSURE = 'Not sure, ask again'
 NOW, QUESTION, WORD = 'English in the book now', 'Question and suggestions', 'English in the book'
 SOURCE = 'Source'
+SECOND, SECOND_NAME = 'Second opinion', 'Name 2'
+GAP = ('', 1.5)  # a narrow column. Google Sheets leaves no room at the edge of a cell, so the Arabic needs one beside it
 ELSE, NEW = 'ANYTHING ELSE', 'NEW WORDS'
 
 LATIN, ARABIC = 'Calibri', 'Times New Roman'
@@ -81,7 +86,7 @@ class Sheet:
     """one visible tab: a title, a few lines of help, and a table"""
 
     def __init__(self, ws, title, help_, columns):
-        self.ws, self.columns = ws, columns
+        self.ws, self.columns, self.width = ws, columns, dict(columns)
         self.number = {name: j for j, (name, _) in enumerate(columns, 1)}
         ws.sheet_view.showGridLines = False
         ws['A1'] = title
@@ -171,33 +176,34 @@ class Sheet:
     def height(self, points):
         self.ws.row_dimensions[self.row].height = min(400, points)
 
-    def colours(self, column, first, last):
-        """a cell turns green when it is answered, and orange when somebody is not sure"""
+    def colours(self, column, first, last, name='', beside=''):
+        """a cell turns green when it is answered, which a name alone in the column `name` also does, and orange when
+        somebody is not sure, or sees it in another way than the answer in the column `beside`"""
         if last < first:
             return
-        L = get_column_letter(self.number[column])
-        area = f'{L}{first}:{L}{last}'
-        unsure = FormulaRule(
-            formula=[f'{L}{first}="{UNSURE}"'], fill=PatternFill('solid', bgColor=WAIT), stopIfTrue=True
-        )
-        self.ws.conditional_formatting.add(area, unsure)
-        self.ws.conditional_formatting.add(
-            area, FormulaRule(formula=[f'LEN({L}{first})>0'], fill=PatternFill('solid', bgColor=DONE))
-        )
+        at = lambda x: f'{get_column_letter(self.number[x])}{first}'
+        cell = at(column)
+        rules = [(f'{cell}="{UNSURE}"', WAIT)]
+        if beside:
+            rules.append((f'AND(LEN({cell})>0,LEN({at(beside)}&{at("Name")})>0,{cell}<>{at(beside)})', WAIT))
+        rules.append((f'LEN({cell}&{at(name)})>0' if name else f'LEN({cell})>0', DONE))
+        for formula, colour in rules:
+            rule = FormulaRule(formula=[formula], fill=PatternFill('solid', bgColor=colour), stopIfTrue=True)
+            self.ws.conditional_formatting.add(f'{cell}:{get_column_letter(self.number[column])}{last}', rule)
 
 
 # ---------------------------------------------------------------- writing
-def write(book, Q, pages, where, saved, out, again=None, crops=None, links=None):
+def write(book, Q, pages, where, saved, out, again=None, crops=None, links=None, group=0):
     """Q: the open questions. pages: {number: pages of the PDF}. where: {id of a passage: page of the PDF}.
     saved: the packed book. again: {key: what people said last time}. crops: {key: picture of the printed line}.
-    links: {key: (link, volume and page) of the source}"""
+    links: {key: (link, volume and page) of the source}. group: the round, if a group fills the sheet in together"""
     wb = Workbook()
     hidden = wb.create_sheet('engine')
-    hidden.append(['arabic-reviewed-translation', os.path.basename(book.dir)])
+    hidden.append(['arabic-reviewed-translation', os.path.basename(book.dir), group or None])
     title = book.cfg['title']['en'] or os.path.basename(book.dir)
     page = 'PDF page' if where else 'Page'
-    write_decisions(wb.active, hidden, Q, pages, title, page, again or {}, crops or {}, links or {})
-    write_glossary(wb.create_sheet(GLOSSARY, 1), hidden, book, where, title)
+    write_decisions(wb.active, hidden, Q, pages, title, page, again or {}, crops or {}, links or {}, group)
+    write_glossary(wb.create_sheet(GLOSSARY, 1), hidden, book, where, title, group)
     store = wb.create_sheet('book')
     code = base64.b64encode(saved).decode()
     for i in range(0, len(code), 30000):
@@ -208,25 +214,34 @@ def write(book, Q, pages, where, saved, out, again=None, crops=None, links=None)
     return out
 
 
-def write_decisions(ws, hidden, Q, pages, title, page, again, crops, links):
+def write_decisions(ws, hidden, Q, pages, title, page, again, crops, links, group):
     ws.title = DECISIONS
     n = len(Q)
-    help_ = (
-        [
+    if not Q:
+        help_ = ['Nothing is open. To change something later, write it below or in the glossary, and ']
+        help_[0] += 'give Claude the link of this sheet.' if group else 'upload this file to Claude.'
+    elif group:
+        help_ = [
+            'Open the working PDF beside this sheet. The numbers are the same in both. Several people can fill this in at the same time.',
+            'Click a yellow cell, pick from its list or type your own words (Google may mark them, which does not matter), and put your name beside it. If suggestion 1 is right, your name alone is enough.',
+            'If you see it differently from somebody else, leave that answer and give yours under Second opinion, with your name beside it. Then look at the second tab, Glossary.',
+        ]
+    else:
+        help_ = [
             'Open the working PDF beside this sheet. The numbers are the same in both.',
             'Click a yellow cell and pick from its list, or type your own words. Leave it empty if suggestion 1 is right.',
             'Then look at the second tab, Glossary. When you are done, upload this file to Claude, and the text is changed.',
         ]
-        if Q
-        else [
-            'Nothing is open. To change something later, write it below or in the glossary, and upload this file to Claude.'
-        ]
-    )
     heading = (
         f'{title}: {n} {"decision" if n == 1 else "decisions"} to review' if Q else f'{title}: every decision is made'
-    )
-    columns = [('No.', 5), (page, 9), ('Arabic', 38), (NOW, 44)]
-    columns += [(QUESTION, 48), (SOURCE, 11) if links else ('', 1.5), (CHOICE, 34), ('Name', 12), ('Note', 22)]
+    ) + (f' (round {group})' if Q and group > 1 else '')
+    source = (SOURCE, 11) if links else GAP
+    if group and Q:
+        columns = [('No.', 5), (page, 9), ('Arabic', 34), GAP, (NOW, 40), (QUESTION, 45), source, (CHOICE, 29)]
+        columns += [('Name', 12), (SECOND, 25), (SECOND_NAME, 12), ('Note', 19)]
+    else:
+        columns = [('No.', 5), (page, 9), ('Arabic', 38), (NOW, 44), (QUESTION, 48), source, (CHOICE, 34), ('Name', 12)]
+        columns += [('Note', 22)]
     s = Sheet(ws, heading, help_, columns)
     first = s.row
     level = ''
@@ -237,10 +252,12 @@ def write_decisions(ws, hidden, Q, pages, title, page, again, crops, links):
             s.band(name.format(n=sum(x.level == level for x in Q)), text, colour)
         write_question(s, hidden, q, pages, again.get(q.key), crops.get(q.key), links.get(q.key))
     if Q:
-        s.colours(CHOICE, first, s.row - 1)
+        s.colours(CHOICE, first, s.row - 1, 'Name')
+        if group:
+            s.colours(SECOND, first, s.row - 1, SECOND_NAME, beside=CHOICE)
     s.band(ELSE, 'to change? Give the page, copy the words from the PDF, and write what they should be.', ACCENT)
     s.air()
-    for _ in range(10):
+    for _ in range(20 if group else 10):
         for name in (page, NOW, 'Name', 'Note'):
             s.put(name, None, 'free')
         s.put(CHOICE, None, 'input')
@@ -279,8 +296,11 @@ def write_question(s, hidden, q, pages, before, crop, link):
         s.link(SOURCE, link[0], link[1])
     if f.why:
         cell.comment = Comment(f.why, 'The evidence', width=420, height=34 + 17 * lines(f.why, 62))
-    answer = s.put(CHOICE, None, 'input', bold=True)
+    answers = [s.put(CHOICE, None, 'input', bold=True)]
     s.put('Name', None, 'free')
+    if SECOND in s.number:
+        answers.append(s.put(SECOND, None, 'free'))
+        s.put(SECOND_NAME, None, 'free')
     s.put('Note', None, 'free')
     r = hidden.max_row
     pick = DataValidation(
@@ -290,11 +310,13 @@ def write_question(s, hidden, q, pages, before, crop, link):
         showErrorMessage=False,
     )
     s.ws.add_data_validation(pick)
-    pick.add(answer)
+    for cell in answers:
+        pick.add(cell)
 
-    text = max(25 * lines(strip(str(arabic)), 38, 14.5), 16 * lines(left + options[0] + right, 42))
-    suggestions = 16 * (lines(ask, 43) + sum(lines(o, 42) for o in options) + 1) + (
-        16 * lines(before, 46) if before else 0
+    arabic_width, now_width, width = (s.width[x] for x in ('Arabic', NOW, QUESTION))
+    text = max(25 * lines(strip(str(arabic)), arabic_width, 14.5), 16 * lines(left + options[0] + right, now_width - 2))
+    suggestions = 16 * (lines(ask, width - 5) + sum(lines(o, width - 6) for o in options) + 1) + (
+        16 * lines(before, width - 2) if before else 0
     )
     if crop:
         text += place(s.ws, crop, s.row, 3, text + 6, 560) + 14
@@ -312,12 +334,12 @@ def place(ws, file, row, column, down, width):
     return h * 0.75
 
 
-def write_glossary(ws, hidden, book, where, title):
+def write_glossary(ws, hidden, book, where, title, group):
     help_ = [
         'These words are translated in the same way in the whole book.',
         'If a word is right, do nothing. If not, write the better English in the yellow column, and it is changed everywhere.',
     ]
-    columns = [('Arabic', 26), (WORD, 34), ('Used', 24), ('Explanation', 46), ('', 1.5)]
+    columns = [('Arabic', 26), *[GAP] * bool(group), (WORD, 34), ('Used', 24), ('Explanation', 46), GAP]
     columns += [(CHANGE, 34), ('Name', 12), ('Note', 22)]
     s = Sheet(ws, f'{title}: glossary', help_, columns)
     first = s.row
@@ -373,6 +395,15 @@ def value(cell):
     return text.removesuffix('.0') if re.fullmatch(r'\d+\.0', text) else text
 
 
+def group_of(path):
+    """-> the round of a sheet that a group fills in together (0 if it is for one person), and {key: number} of its questions"""
+    wb = load_workbook(path, read_only=True, data_only=True)
+    rows = [list(r) + [None] * 3 for r in wb['engine'].iter_rows(values_only=True)]
+    number = {r[2]: int(r[1]) for r in rows[1:] if r[0] == 'choice'}
+    turn = str(rows[0][2] or '').removesuffix('.0')
+    return int(turn) if turn.isdigit() else 0, number
+
+
 def table(wb, names, title):
     """the rows under the head row that holds this title -> [{head: text of the cell}]. Older sheets had other heads"""
     old = {'The sentence in the book now': 'now', NOW: 'now', 'Note of the reviewer': 'Note'}
@@ -391,6 +422,27 @@ def table(wb, names, title):
     return out
 
 
+def votes(row, options):
+    """the answers in one row of the sheet -> [(who, answer, note)]. A name alone agrees: with suggestion 1, or as the
+    second name with the first answer. The columns of the second exist only in the sheet of a group"""
+    choice, name, note, other, second = (row.get(k, '') for k in (CHOICE, 'Name', 'Note', SECOND, SECOND_NAME))
+    if not choice and not name:  # somebody has only used the second place
+        choice, name, other, second = other, second, '', ''
+    two = bool(other or second)
+
+    def vote(who, said, otherwise, note=''):
+        answer = understand(said, options) if said else otherwise
+        unclear = answer == '?' and same(said) not in ('', same(UNSURE))
+        return who, answer, note or (said if unclear else '')
+
+    if not (choice or name or note):
+        return []
+    if not two:  # a note alone is a doubt
+        return [vote(name or 'the reader', choice, '?' if note else '1', note)]
+    first = vote(name or 'the reader', choice, '1')
+    return [first, vote(second or 'a second reader', other, first[1], note and f'note in this row: {note}')]
+
+
 def read(path):
     """what people filled in ->
     decisions {key: [(who, answer, note)]}, corrections of whole passages (sheets of the first version),
@@ -405,30 +457,26 @@ def read(path):
 
     rest = False
     for row in table(wb, (DECISIONS, 'Choices'), CHOICE):
-        no, choice, name, note = (row.get(k, '') for k in ('No.', CHOICE, 'Name', 'Note'))
-        who = name or 'the reader'
+        no, choice, name, note, second = (row.get(k, '') for k in ('No.', CHOICE, 'Name', 'Note', SECOND))
         rest = rest or no.startswith(ELSE)
         if rest:
+            if second:  # there is no place for it in these rows, but nobody may lose what they wrote
+                note = '; '.join(x for x in (note, f'{row.get(SECOND_NAME) or "a second reader"}: “{second}”') if x)
             if not no and (row.get('now') or choice or note):
-                other.append((row.get('page', ''), row.get('now', ''), choice, who, note))
+                other.append((row.get('page', ''), row.get('now', ''), choice, name or 'the reader', note))
                 count += 1
             continue
         if not no.isdigit() or int(no) not in Q:
             continue
         q = Q[int(no)]
-        shown[q[2]] = [str(x) for x in q[4 : 4 + int(q[3])]]
-        count += bool(choice)
-        if not choice and not note and not name:
-            blank.add(q[2])
-            continue
-        if not choice:
-            answer = '?' if note else '1'  # a name alone: this person agrees with the suggestion
+        options = q[4 : 4 + int(q[3])]
+        shown[q[2]] = [str(x) for x in options]
+        given = votes(row, options)
+        count += bool(choice) + bool(second)
+        if given:
+            decisions.setdefault(q[2], []).extend(given)
         else:
-            answer = understand(choice, q[4 : 4 + int(q[3])])
-            if answer == '?' and not note and same(choice) != same(UNSURE):
-                note = choice
-        if answer:
-            decisions.setdefault(q[2], []).append((who, answer, note))
+            blank.add(q[2])
 
     for row in table(wb, (GLOSSARY,), CHANGE):
         ar, new, name, note = (row.get(k, '') for k in ('Arabic', CHANGE, 'Name', 'Note'))
