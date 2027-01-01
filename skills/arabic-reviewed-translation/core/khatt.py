@@ -3,17 +3,22 @@
 A font gives the letters. What makes a title of them is done here:
 - a word is stretched: a stroke is drawn out between two letters (kashida), at the place where a calligrapher would do it,
   until the line has the width that is wanted;
-- the words are moved together until their ink nearly touches, so that they lock into each other;
+- the letters stand at even distances, measured where a reader sees them. A letter may stand over the tail of the one before
+  it, and the distance between two words is always the larger one;
 - the letters are made heavier along the edge of the pen. This thickens the strokes and leaves the hairlines fine;
-- every vowel sign stands at the nearest free place by its own letter, and a fatha is as long as its place allows;
-- what is still empty is filled with the small signs that calligraphers use for this, between one straight line over the
-  letters and one under them. An undotted letter gets its own small letter, as in the old books.
+- every vowel sign stands at the nearest free place by its own letter, and a fatha is as long as its place allows.
+
+Nothing is added that is not in the text. The small signs and letters with which calligraphers fill the holes of a title
+are left out, also where a font has drawn them into its letters.
 
 All measures are in parts of the em (the size of the font), and y goes up from the line that the letters stand on."""
 
 import copy
 import functools
+import itertools
 import math
+import re
+import unicodedata
 
 import numpy as np
 from fontTools.pens.basePen import BasePen
@@ -22,11 +27,58 @@ from PIL import Image, ImageDraw, ImageFilter
 from . import letters
 
 STEP = 1 / 150  # the width of a cell of the grid on which the places are tried
+BAD = 1e6  # what a place costs that is not a good one
 NIB = math.radians(62)  # the edge of the pen in thuluth, measured from the line
-KASHIDA = '\u0640'
+KASHIDA, JOINER = '\u0640', '\u200d'
 SIGNS = {chr(c) for c in (*range(0x610, 0x61B), *range(0x64B, 0x660), 0x670, *range(0x6D6, 0x6ED))}
 LOW = set('\u0650\u064d\u0656\u065f\u06e3\u06ea\u06ed')  # the signs that stand under a letter
-ENDS = set('اأإآٱدذرزژوؤةىء')  # these letters do not join the letter after them
+ENDS = set('اأإآٱدذرزوؤةءڈڑژڌڎۀەۃۆۇۈۋےۓ')  # these letters do not join the letter after them
+# letters of a Persian or Urdu keyboard, and the Arabic ones that they stand for in an Arabic title
+OTHER = {'ک': 'ك', 'ی': 'ي', 'ہ': 'ه', 'ھ': 'ه', 'ۃ': 'ة', '\u08f0': '\u064b', '\u08f1': '\u064c', '\u08f2': '\u064d'}
+
+
+# ---------------------------------------------------------------- the words
+def letter(c):
+    """whether this is an Arabic letter"""
+    return '\u0620' <= c <= '\u08ff' and unicodedata.category(c) == 'Lo'
+
+
+def joins(a, b):
+    """whether a letter is joined to the letter after it"""
+    return a == KASHIDA or letter(a) and a not in ENDS and (b == KASHIDA or letter(b) and b != 'ء')
+
+
+def clean(text):
+    """the words of a title as they are to be written: every letter as one character, nothing that nobody sees, and a kashida
+    only where a stroke can be drawn out"""
+    text = ''.join(unicodedata.normalize('NFKC', c) if '\ufb50' <= c <= '\ufefc' and not letters.HONOUR.match(c) else c for c in text)
+    text = re.sub(f'{KASHIDA}([\u064b-\u0652]*)\u0654', r'ئ\1', letters.visible(text))  # a hamza that stands on a stroke
+    text, out = unicodedata.normalize('NFC', text).replace(JOINER, ''), []
+    for i, c in enumerate(text):
+        if c == KASHIDA:
+            before = next((x for x in reversed(out) if x not in SIGNS), ' ')
+            after = next((x for x in text[i + 1 :] if x not in SIGNS and x != KASHIDA), ' ')
+            if before == KASHIDA or not joins(before, 'ا'):
+                continue
+            c = KASHIDA if letter(after) and after != 'ء' else JOINER  # as in هـ, where it only says that the letter goes on
+        out.append(c)
+    return ''.join(out)
+
+
+def writes(path, text):
+    """whether a font has every letter and vowel sign of an Arabic text. Numbers, brackets and signs of respect do not count,
+    because they can come from another font"""
+    have = letters.font(path).chars
+    return all(ord(c) in have for c in text if c in SIGNS or letter(c))
+
+
+def usual(text):
+    """the same words with Arabic letters for those of a Persian or Urdu keyboard"""
+    out = [OTHER.get(c, c) for c in text]
+    for i, c in enumerate(text):
+        if c == 'ی' and not letter(next((x for x in text[i + 1 :] if x not in SIGNS), ' ')):
+            out[i] = 'ى'  # at the end of a word it has no dots
+    return ''.join(out)
 
 
 class Look:
@@ -35,41 +87,46 @@ class Look:
     def __init__(self, **other):
         self.pen = 0.036  # how much wider the edge of the pen is than in the font
         self.sign_pen = 0.014  # the same for the vowel signs, which are written with a finer pen
-        self.small_pen = 0.006  # and for the ornaments
-        self.gap, self.word_gap = 0.030, 0.060  # free room between two groups of letters, and between two words
-        self.pull, self.word_pull = 0.16, 0.55  # how far they are moved together at most
-        self.nest, self.word_nest = 0.42, 0.42  # how far letters may reach over those before them, and a word over a word
+        self.near, self.apart = 0.09, 0.22  # the distance between the letters of a word, and between two words
+        self.gap, self.word_gap = 0.030, 0.060  # their ink never comes nearer than this, over and under that height as well
+        # so far before the next word a tail ends, and 0.1 less far the bar of a kaf. If None, it may pass under or over that word,
+        self.strip = None  # as in a large title
+        self.narrow = 0.0  # so much more room after a ra or a zay that carries a sign, if it is narrower than its signs
+        self.high = 0.0  # the signs may stand up to this height also in a line that has no tall letters
+        self.even = True  # the letters of a word are set at even distances. If not, they stay as the font has them
         self.seat = True  # the vowel signs are moved to the nearest free place. If not, they stay where the font has them
         self.clear = 0.028  # free room between a sign and other ink
         self.aside = 0.05  # how far beside its letter a sign may stand at most
         self.fatha, self.long_fatha = 4, 1  # the longest fatha (1 to 9) that is used freely, and how many longer ones
-        self.fill = True  # ornaments
-        self.hole = 0.088  # the smallest free half width in which an ornament is set
-        self.air = 0.046  # free room round an ornament
-        self.sizes = (1.45, 1.3, 1.15, 1.0, 0.88)
-        self.features = ()
         self.__dict__.update(other)
 
 
 class Hand:
     """a style of writing: its font, and how it is set"""
 
-    def __init__(self, font, stroke, lines=None, **look):
+    def __init__(self, font, stroke, **look):
         self.font = font
-        self.stroke = stroke  # so many kashida signs give the longest single stroke that the font has
-        self.lines = lines  # the hand of the smaller lines under the title, if it is another one
+        self.stroke = stroke  # so many kashida signs give the longest stroke that is used
         self.look = look
 
 
 HANDS = {
-    'thuluth': Hand('AMoshrefThulth_400Regular.ttf', 9),
-    'naskh': Hand('AMoshrefNaskh_400Regular.ttf', 3, pen=0.030, word_gap=0.10),
-    'kufi': Hand('Qahiri_400Regular.ttf', 6, 'thuluth', pen=0.0, sign_pen=0.0, word_gap=0.16, nest=0.05, word_nest=0.05, fill=False),
+    'thuluth': Hand('AMoshrefThulth_400Regular.ttf', 9, high=0.62),
+    'naskh': Hand('AMoshrefNaskh_400Regular.ttf', 3, pen=0.030, narrow=0.07, high=0.62),
 }
-OWN_FONT = Hand('', 4, pen=0.0, sign_pen=0.0, pull=0.0, word_gap=0.10, word_nest=0.2, seat=False)  # a font that the person brings is left as it is
-SPARE = Hand('ScheherazadeNew_700Bold.ttf', 4, pen=0.0, sign_pen=0.0, pull=0.0, word_gap=0.14, word_nest=0.1, seat=False, fill=False)  # for letters that a hand does not have
-ORNAMENTS = ('uni065A', 'uni065B')  # in the thuluth font: the small seven, and the hook
-OWN = {'ح': 'NameMe.714', 'ع': 'NameMe.715', 'ص': 'NameMe.720', 'س': 'NameMe.721'}  # the small letter for an undotted one
+OWN_FONT = Hand('', 4, pen=0.0, sign_pen=0.0, even=False, seat=False)  # a font that the person brings is left as it is
+SPARE = Hand('ScheherazadeNew_700Bold.ttf', 4, pen=0.0, sign_pen=0.0, even=False, seat=False)  # for letters that a hand does not have
+BODY = 0.13, 0.36  # the height of the letters, where a reader sees the distance between them
+LINE = -0.10, 0.40  # the same with the ends of their tails, which count between two words
+# what the fonts have drawn into their letters although it is not in the text. In the thuluth the small letters that stand by
+# letters without dots, and a small ha over the ha, which looks like a damma. In the naskh the small alif over every ى
+FILLERS = 'NameMe.714', 'NameMe.715', 'NameMe.720', 'NameMe.721'
+FILLED = 'HAA_00M', 'amaksora.isol'  # only the loose part of these
+UPRIGHT = {'LAMALF_000': 'LAMAZB_000 plain'}  # after an alif the lam alif with an upright lam, which leaves no hole beside it
+# the thuluth font writes a small alif after a fatha on a stroke of its own. Where the word does not go on, it stands alone
+SMALL_ALIF, ALONE = 'AMK_001', 'uni0670'
+# a fatha that ends in a hook, and those of the naskh that are as long as the bar of a kaf: the plain ones in their place
+PLAIN = {'FTH_05': 'FTH_04', 'fath2': 'fath1', 'fath3': 'fath1', 'fathtan2': 'fathtan1', 'fathtan3': 'fathtan1'}
 
 
 # ---------------------------------------------------------------- outlines
@@ -111,10 +168,37 @@ def limits(p):
     return p[:, 0].min(), p[:, 1].min(), p[:, 0].max(), p[:, 1].max()
 
 
+def like(p):
+    """the form of an edge without its size"""
+    return (p - p.min(0)) / np.ptp(p, 0)
+
+
+@functools.cache
+def fillers(path):
+    """the loose parts of letters that are not in the text: {number of points: [form]}"""
+    F, out = letters.font(path), {}
+    for name in (*FILLERS, *FILLED):
+        if name in F.shapes:
+            for edge, *_ in islands_of(path, name)[name in FILLED :]:
+                out.setdefault(len(edge), []).append(like(edge))
+    return out
+
+
 @functools.cache
 def outline(path, name):
-    """the islands of ink of one shape: [(edge, [holes], is it small, its middle)]. Small are the dots and a hamza, which
-    are not written with the whole width of the pen"""
+    """the islands of ink of one shape, and of a letter only what belongs to it. "plain" after the name: without its dots and
+    its hamza as well"""
+    name, _, plain = name.partition(' ')
+    if name in letters.font(path).marks:
+        return islands_of(path, name)
+    extra = lambda o: any(np.abs(like(o[0]) - form).max() < 0.08 for form in fillers(path).get(len(o[0]), ()))
+    main, *loose = islands_of(path, name) or [None]
+    return [main, *(o for o in loose if not extra(o) and not (plain and o[2]))] if main else []
+
+
+def islands_of(path, name):
+    """all islands of ink of one shape, the largest first: [(edge, [holes], is it small, its middle)]. Small are the dots and a
+    hamza, which are not written with the whole width of the pen"""
     F = letters.font(path)
     pen = Flat(F.shapes)
     F.shapes[name].draw(pen)
@@ -127,9 +211,10 @@ def outline(path, name):
     x0, y0, x1, y1 = limits(np.concatenate(edges))
     whole = max(x1 - x0, y1 - y0)
     out = []
-    for p in edges:
+    edges.sort(key=lambda p: -abs(area(p)))
+    for i, p in enumerate(edges):  # the tooth of a ba can be as small as a dot, but it is the letter
         x0, y0, x1, y1 = limits(p)
-        small = whole > 0.3 and max(x1 - x0, y1 - y0) < 0.26 and abs(area(p)) < 0.02
+        small = i > 0 and whole > 0.3 and max(x1 - x0, y1 - y0) < 0.26 and abs(area(p)) < 0.02
         out.append((p, [], small, np.array([(x0 + x1) / 2, (y0 + y1) / 2])))
     for h in holes:
         x0, y0, x1, y1 = limits(h)
@@ -140,16 +225,22 @@ def outline(path, name):
 
 
 class Piece:
-    """one shape at its place: a letter, a stretched stroke, a vowel sign or an ornament"""
+    """one shape at its place. kind: a letter, a stretched stroke, a vowel sign, or a symbol, which comes from another font
+    and is not written with the pen of the line. size: how large it is drawn"""
 
-    def __init__(self, path, name, x, y, kind='letter', at=0, size=1.0, wide=1.0):
-        self.path, self.name, self.x, self.y, self.kind, self.at, self.size, self.wide = path, name, x, y, kind, at, size, wide
+    def __init__(self, path, name, x, y, kind='letter', at=0, wide=1.0, size=1.0):
+        self.path, self.name, self.x, self.y, self.kind, self.at, self.wide, self.size = path, name, x, y, kind, at, wide, size
 
     def islands(self, grow=1.0):
         """[(edge, holes, small)] where the shape stands. grow: how much larger the small ones are drawn"""
         move, out = np.array([self.x, self.y]), []
         for edge, holes, small, mid in outline(self.path, self.name):
-            put = (lambda p, m=mid: ((p - m) * grow + m) * self.size + move) if small else (lambda p: self.drawn(p) * self.size + move)
+            if self.kind == 'symbol':
+                put = lambda p: p * self.size + move
+            elif small:
+                put = lambda p, m=mid: (p - m) * grow + m + move
+            else:
+                put = lambda p: self.drawn(p) + move
             out.append((put(edge), [put(h) for h in holes], small))
         return out
 
@@ -203,29 +294,6 @@ def thick(a, nib, round_=0.0):
     return a
 
 
-def reach(a, most):
-    """how many cells every empty cell is away from ink, measured in eight directions"""
-    d, now = np.zeros(a.shape, np.int16), a.copy()
-    for k in range(1, most):
-        new = now.copy()
-        new[1:] |= now[:-1]
-        new[:-1] |= now[1:]
-        new[:, 1:] |= now[:, :-1]
-        new[:, :-1] |= now[:, 1:]
-        if k % 2 == 0:
-            new[1:, 1:] |= now[:-1, :-1]
-            new[1:, :-1] |= now[:-1, 1:]
-            new[:-1, 1:] |= now[1:, :-1]
-            new[:-1, :-1] |= now[1:, 1:]
-        fresh = new & ~now
-        if not fresh.any():
-            break
-        d[fresh] = k
-        now = new
-    d[~now] = most
-    return d
-
-
 class Grid:
     """a sheet of small cells on which ink is laid"""
 
@@ -248,9 +316,9 @@ class Grid:
         """the ink of these pieces, written with a wider pen"""
         big, small = [], []
         for p in pieces:
-            letter = p.kind == 'letter'
-            for i in p.islands(1 + 3.2 * pen if letter else 1.0):
-                (small if i[2] and letter else big).append(i)
+            own = p.kind == 'letter'
+            for i in p.islands(1 + 3.2 * pen if own else 1.0):
+                (small if i[2] and own or p.kind == 'symbol' else big).append(i)
         a = thick(self.draw(big, holes), pen / self.step, round_ / self.step)
         if small:
             a = a | thick(self.draw(small, holes), 0.3 * pen / self.step, round_ / self.step)
@@ -259,15 +327,16 @@ class Grid:
 
 # ---------------------------------------------------------------- where a word is stretched
 def groups_of(text):
-    """for every character of the text: the number of its group of joined letters, and of its word"""
-    out, group, word, cut = [], 0, 0, False
-    for c in text:
-        if c == ' ':
-            word, cut = word + 1, True
-        elif c not in SIGNS:
-            if cut:
-                group += 1
-            cut = c in ENDS
+    """for every character of the text: the number of its group, and of its word. Letters that are joined are one group, and
+    so is a number or an English word"""
+    out, group, word, before, whole = [], 0, 0, '', set()
+    for m in letters.LEFT_TO_RIGHT.finditer(text):
+        whole.update(range(m.start() + 1, m.end()))
+    for i, c in enumerate(text):
+        if c not in SIGNS and i not in whole:
+            word += c == ' '
+            group += bool(before) and not joins(before, c)
+            before = c
         out.append((group, word))
     return out
 
@@ -284,7 +353,7 @@ def joints(text):
     out = []
     for k in range(len(base) - 1):
         (i, a), (j, b) = base[k], base[k + 1]
-        if a == ' ' or b == ' ' or a in ENDS or info[i] != info[j]:
+        if not joins(a, b):
             continue
         word = ''.join(c for x, c in base if info[x][1] == info[i][1])
         after = base[k + 2][1] if k + 2 < len(base) and info[base[k + 2][0]][0] == info[j][0] else ''
@@ -314,14 +383,24 @@ def bare(text):
     return ''.join(c for c in text if c != KASHIDA)
 
 
+@functools.cache
+def strokes(path, most):
+    """the lengths of the strokes that a font draws for one kashida sign, for two and so on. Each length has its own form"""
+    out = []
+    for n in range(1, most + 1):
+        shaped = letters.written('ب' + KASHIDA * n + 'ب', path, True)
+        out.append(sum(wide for file, *_, at, wide, _ in shaped if file == path and 0 < at <= n))
+    return out
+
+
 # ---------------------------------------------------------------- a line
 class Line:
     """one line of lettering. At first only its letters are set, which is enough to measure it. finish() sets the signs.
 
-    path: the font. want: the width that the line is stretched to. small: the font of the ornaments"""
+    path: the font. want: the width that the line is stretched to. stroke: how many kashida signs give the longest stroke"""
 
-    def __init__(self, path, text, look=None, want=0.0, stroke=9, small=None):
-        self.path, self.small, self.look, self.stroke = path, small, look or Look(), stroke
+    def __init__(self, path, text, look=None, want=0.0, stroke=9):
+        self.path, self.look, self.stroke = path, look or Look(), stroke
         self.F = letters.font(path)
         self.stretch(text, want)
 
@@ -331,8 +410,8 @@ class Line:
         self.set(plain, {})
         if want <= self.right - self.left + 0.04:
             return
-        places = joints(text)
-        if not places:
+        places, longest = joints(text), strokes(self.path, self.stroke)[-1]
+        if not places or not longest:
             return
         # the places counted in the text without the kashidas that stand in it
         places = [i - text[:i].count(KASHIDA) for i, _ in places]
@@ -341,78 +420,137 @@ class Line:
             factor = {i: 1.0 for i in use}
             for _ in range(3):
                 self.set(plain, factor)
-                wide = sum(w for p, w in self.strokes)
-                if not wide:
-                    return
-                more = (want - (self.right - self.left)) / wide
-                factor = {i: f * 1.0 + more for i, f in factor.items()}
-                if abs(more) * wide < 0.02:
+                more = (want - (self.right - self.left)) / longest / len(factor)
+                factor = {i: f + more for i, f in factor.items()}
+                if abs(more) * longest * len(factor) < 0.02:
                     break
             f = max(factor.values())
             if f <= 1.6 or n == len(places):
                 break
         factor = {i: min(2.1, f) for i, f in factor.items()}
-        if min(factor.values()) < 0.3:  # so short a stroke is a blot
-            self.set(plain, {} if len(factor) == 1 else {i: 0.3 for i in factor})
+        if min(factor.values()) < 0.14:  # so short a stroke is a blot
+            self.set(plain, {} if len(factor) == 1 else {i: 0.14 for i in factor})
         else:
             self.set(plain, factor)
 
     def set(self, text, factor):
-        """shapes the text, with a stroke of its own length at every place in factor {place: part of the longest}"""
-        out, where = '', []
+        """shapes the text, with a stroke of its own length at every place in factor {place: part of the longest}. It is the
+        stroke of the font that comes nearest to that length, drawn out or shortened a little"""
+        out, where, before, wides = '', [], '', {}
         for i, c in enumerate(text):
             if i in factor:
-                where += [i] * self.stroke
-                out += KASHIDA * self.stroke
+                L = strokes(self.path, self.stroke)
+                long = max(0.05, factor[i]) * L[-1]
+                n = min((k for k in range(len(L)) if L[k]), key=lambda k: abs(math.log(L[k] / long))) + 1
+                wides[i] = long / L[n - 1]
+                where += [i] * n
+                out += KASHIDA * n
+            elif c == 'ن' and before == 'م':  # the font writes these two as one, and its nun then looks like a zay
+                where.append(i)
+                out += JOINER
+            before = c if c not in SIGNS else before
             out += c
             where.append(i)
         self.text = text
-        info, F, u = groups_of(text), self.F, self.F.upem
+        info, F = groups_of(text), self.F
         # dots and hamzas belong to their letter and stay where the font has them. Some fonts keep them as marks, like the
         # vowel signs. They are the marks that are there without any vowel sign
         plain = ''.join(c for c in out if c not in SIGNS)
-        own = {n for n, *_ in letters.shape(self.path, plain, self.look.features) if n in F.marks} | {F.chars.get(0x654), F.chars.get(0x655)}
-        self.letters, self.signs, self.strokes, more = [], [], [], 0.0
-        for name, x, y, at, wide in letters.shape(self.path, out, self.look.features):
+        own = {n for n, *_ in letters.shape(self.path, plain) if n in F.marks} | {F.chars.get(0x654), F.chars.get(0x655)}
+        self.letters, self.signs, self.strokes, more, other = [], [], [], 0.0, {}
+        shaped = letters.written(out, self.path, True)
+        for path, name, x, y, at, wide, size in shaped:
             i, drawn = where[at], out[at] == KASHIDA
-            if name in F.blank or not outline(self.path, name):
+            if name == SMALL_ALIF:
+                end = min((g[4] for g in shaped if g[4] > at), default=len(out))
+                if end == len(out) or not joins(next(c for c in reversed(out[:end]) if c not in SIGNS), out[end]):
+                    more -= wide
+                    name, x = ALONE, x + wide
+            if name in UPRIGHT and self.after_alif(i):
+                other[i] = Piece(path, name, x + more, y).box()
+                name = UPRIGHT[name]
+            if name in letters.font(path).blank or not outline(path, name):
                 continue
-            p = Piece(self.path, name, x / u + more, y / u, 'sign' if name in F.marks and name not in own else 'letter', i)
+            kind = 'symbol' if path != self.path else 'sign' if name in F.marks and name not in own else 'letter'
+            p = Piece(path, name, x + more, y, kind, i, size=size)
             p.group, p.word = info[i]
             if drawn and p.kind == 'letter':
-                f = max(0.05, factor[i])
-                p.kind, p.wide, p.long = 'stroke', f, wide / u
-                more += wide / u * (f - 1)
-                self.strokes.append((p, wide / u))
+                p.kind, p.wide, p.long = 'stroke', wides[i], wide
+                more += wide * (p.wide - 1)
+                self.strokes.append(p)
+            if name in PLAIN:
+                self.change(p, PLAIN[name])
             (self.signs if p.kind == 'sign' else self.letters).append(p)
+        self.owners()
+        for m in letters.LEFT_TO_RIGHT.finditer(text):  # the figures of a number are not further apart than letters
+            figures = sorted((p for p in self.letters if m.start() <= p.at < m.end() and m[0][0].isdigit()), key=lambda p: p.x)
+            for a, b in itertools.pairwise(figures):
+                b.x = min(b.x, b.x + a.box()[2] + self.look.near - b.box()[0])
+        for p in self.signs:  # the signs of a letter that got another shape go with it
+            for q in self.letters if p.at in other else ():
+                if q.at == p.at:
+                    (a, _, b, _), (c, _, d, _) = other[p.at], q.box()
+                    p.x += c + (p.middle()[0] - a) / (b - a) * (d - c) - p.middle()[0]
         self.together()
 
+    def owners(self):
+        """of: the letter that a sign belongs to. Where the font writes several letters as one shape, they all have the place of
+        the first (at), and their signs follow from the last letter to the first"""
+        ends = sorted({p.at for p in self.letters} | {len(self.text)})
+        for at, signs in itertools.groupby(self.signs, lambda p: p.at):
+            signs, places, own = list(signs), [], at
+            for i in range(at, next((i for i in ends if i > at), len(self.text))):
+                if self.text[i] in SIGNS:
+                    places.append(own)
+                else:
+                    own = i
+            if len(places) != len(signs):  # the font has other signs than the text
+                places = [at if own == at else -1 - i for i in range(len(signs))]
+            for p, p.of in zip(signs, reversed(places)):
+                pass
+
+    def after_alif(self, i):
+        """whether the letter before this one, in the same word, is an alif"""
+        before = [c for c in self.text[:i] if c not in SIGNS]
+        return bool(before) and before[-1] in 'اأإآٱ'
+
     def together(self):
-        """the groups of letters moved together, from right to left, until their ink nearly touches"""
+        """the groups of joined letters at even distances, from right to left"""
         L, by, signs = self.look, {}, {}
         for p in self.letters:
             by.setdefault(p.group, []).append(p)
         for p in self.signs:
             signs.setdefault(p.group, []).append(p)
         boxes = [p.box() for p in self.letters]
-        g = Grid(min(b[0] for b in boxes) - 1, min(b[1] for b in boxes) - 0.2, max(b[2] for b in boxes) + 1.5, max(b[3] for b in boxes) + 0.2)
+        # room enough on both sides for everything that moves: a long line grows by the distances between its words
+        g = Grid(min(b[0] for b in boxes) - 1 - 0.7 * len(by), min(b[1] for b in boxes) - 0.2, max(b[2] for b in boxes) + 1.5, max(b[3] for b in boxes) + 0.2)
+        foot = g.y1 - g.h * g.step
+        bands = BODY, LINE, (foot, LINE[1]), (foot, g.y1)  # the third: with all of the tails. The fourth: with what stands over the line
         before = np.full(g.h, 10**6)  # in every row, the left end of the ink so far
-        total, last = 0.0, None
+        total, word, edge = 0.0, None, None  # edge: the left end of the letters so far, in each of these bands
+        self.bodies, self.sides, self.ceiling = {}, {}, g.y1  # where each group lies. ceiling: the height of the first row of sides
+        carries = set()  # the groups that end with a narrow letter under a sign
+        for k in signs if L.narrow else ():
+            last = max((p.at for p in by.get(k, ())), default=0)
+            if self.text[last] in 'رز' and any(p.at == last and self.stands_over(p, len(self.text)) for p in signs[k]):
+                carries.add(k)
         for k in sorted(by):
-            ps = by[k]
+            ps, new = by[k], word is not None and by[k][0].word != word
             for p in ps:
                 p.x += total
-            new = last is not None and ps[0].word != last[0]
             ink = g.lay(ps, L.pen)
-            wide = thick(ink, 0, (L.word_gap if new else L.gap) / g.step)
-            rows = np.where(wide.any(1))[0]
-            left, right = min(p.box()[0] for p in ps), max(p.box()[2] for p in ps)
+            bare_ink = g.draw([i for p in ps for i in p.islands() if not i[2] or p.kind == 'symbol'], False)  # without the dots
+            left, right = zip(*(self.body(bare_ink, g, band) for band in bands))
             shift = 0.0
-            if last is not None:
-                end = g.w - 1 - np.argmax(wide[rows][:, ::-1], 1)
-                shift = min((before[rows] - end).min() * g.step, L.word_pull if new else L.pull)
-                # it may reach over the letters before it, but not pass them
-                shift = min(shift, last[1] + min(L.word_nest if new else L.nest, 0.5 * (right - left), 0.5 * last[2]) - right)
+            if word is not None and (new or L.even):
+                wide = thick(ink, 0, (L.word_gap if new else L.gap) / g.step)
+                rows = np.where(wide.any(1))[0]
+                front = g.w - 1 - np.argmax(wide[rows][:, ::-1], 1)
+                near = L.near + (L.narrow if k - 1 in carries else 0)
+                room = [edge[0] - near - right[0]] if not new else [edge[1] - L.apart - right[1]]
+                if new and L.strip is not None:
+                    room += [edge[2] - L.strip - right[2], edge[3] - L.strip + 0.1 - right[3]]
+                shift = min((before[rows] - front).min() * g.step, *room)
             for p in ps:
                 p.x += shift
             total += shift
@@ -421,11 +559,16 @@ class Line:
             ink = moved(ink, round(shift / g.step), 0)
             rows = np.where(ink.any(1))[0]
             before[rows] = np.minimum(before[rows], np.argmax(ink[rows], 1))
-            last = (ps[0].word, left + shift, right - left)
+            ends = [x + shift for x in left]
+            edge = ends if word is None else list(map(min, edge, ends))
+            # as the signs see it, a new word begins a little earlier, so that the last sign before it does not come near
+            word, self.bodies[k] = ps[0].word, (left[0] + shift, right[0] + shift + 0.1 * new)
+            self.sides[k] = self.side(bare_ink, g, shift)
+            self.sides[k][1][:] += 0.1 * new
         half, boxes = L.pen / 2, [p.box() for p in self.letters]
         self.left = min(b[0] for b in boxes) - half * math.cos(NIB)
         self.right = max(b[2] for b in boxes) + half * math.cos(NIB)
-        self.top = max(b[3] for b in boxes) + half * math.sin(NIB)
+        self.top = max(L.high, max(b[3] for b in boxes) + half * math.sin(NIB))
         self.foot = min(-0.16, min(b[1] for b in boxes) - half * math.sin(NIB))  # a kasra needs room in any case
         starts = sorted({p.at for p in self.letters} | {len(self.text)})
         for p in self.signs:
@@ -435,7 +578,24 @@ class Line:
         if not L.seat:  # its signs stay there
             self.top, self.foot = max([self.top, *(b[3] for b, _ in boxes)]), min([self.foot, *(b[1] for b, _ in boxes)])
         self.low = min([self.foot, *(b[1] + 0.05 for b, over in boxes if not over)])  # the line with the signs under its letters
-        self.ornaments, self.grid, self.span = [], None, None
+        self.grid, self.span = None, None
+
+    def body(self, a, g, band):
+        """the left and the right end of the ink of a group of letters between two heights. Some are so low that they have none
+        there, as the ra of the naskh after a ba: then it is measured at the line, without the tail"""
+        between = lambda low, high: a[round((g.y1 - high) / g.step) : round((g.y1 - low) / g.step)]
+        rows = next((x for x in (between(*band), between(*LINE)) if x.any()), a)
+        cols = np.nonzero(rows.any(0))[0]
+        return g.x0 + cols[0] * g.step - self.look.pen / 4, g.x0 + cols[-1] * g.step + self.look.pen / 4
+
+    @staticmethod
+    def side(a, g, shift):
+        """the left and the right end of the ink in every row, and 0.1 over and under it. Far away where there is none"""
+        there, far = a.any(1), round(0.1 / g.step)
+        left = np.where(there, g.x0 + shift + np.argmax(a, 1) * g.step, 1e9)
+        right = np.where(there, g.x0 + shift + (g.w - 1 - np.argmax(a[:, ::-1], 1)) * g.step, -1e9)
+        rows = range(-far, far + 1, 3)  # the sheet has empty rows enough over and under the ink
+        return np.min([np.roll(left, d) for d in rows], 0), np.max([np.roll(right, d) for d in rows], 0)
 
     def extent(self):
         """the highest and the lowest ink of the line when nothing is near it and every sign stands where it likes best"""
@@ -451,7 +611,7 @@ class Line:
     def copy(self):
         """the same line before it was finished, with signs of its own"""
         new = copy.copy(self)
-        new.signs, new.ornaments, new.grid = [copy.copy(p) for p in self.signs], [], None
+        new.signs, new.grid = [copy.copy(p) for p in self.signs], None
         return new
 
     # ------------------------------------------------------------ the signs
@@ -460,7 +620,10 @@ class Line:
         -> whether there was a place for each of them"""
         self.grid = g = Grid(self.left - 0.5, self.foot - 0.7, self.right + 0.5, self.top + 0.7)
         self.ink = g.lay(self.letters, self.look.pen)
-        self.close(inside)
+        self.shut = np.zeros_like(self.ink)  # where nothing may stand
+        if inside:
+            y, x = np.mgrid[0 : g.h, 0 : g.w]
+            self.shut = ~inside(g.x0 + x * g.step, g.y1 - y * g.step)
         if self.look.seat:
             good = self.seat()
             self.lengthen()
@@ -469,23 +632,9 @@ class Line:
         self.taken = self.ink | g.lay(self.signs, self.look.sign_pen)
         return good
 
-    def close(self, inside):
-        """marks the cells where nothing may stand"""
-        g, self.shut = self.grid, np.zeros_like(self.ink)
-        if inside:
-            y, x = np.mgrid[0 : g.h, 0 : g.w]
-            self.shut = ~inside(g.x0 + x * g.step, g.y1 - y * g.step)
-
-    def adorn(self, inside=None):
-        """sets the ornaments, when the signs of this line and of its neighbours stand"""
-        if self.look.fill and self.small:
-            self.close(inside)
-            self.decorate()
-
-    def finish(self, inside=None):
-        """sets the vowel signs and the ornaments of a line that stands alone"""
-        self.sit(inside)
-        self.adorn(inside)
+    def finish(self):
+        """sets the vowel signs of a line that stands alone"""
+        self.sit()
         return self
 
     def spot(self, p, ink, far, cost, clear):
@@ -517,41 +666,95 @@ class Line:
     def seat(self):
         """every vowel sign at the nearest free place, and between the two straight lines if there is room. -> whether each
         of them has found one"""
-        L, taken, good = self.look, self.ink | self.shut, True
+        L, taken, good, done = self.look, self.ink | self.shut, True, []
         for p in self.signs:  # two fathas close to each other are written short, so that they can stand side by side
             short = p.name.rstrip('0123456789') + '02'
             if p.over and p.name > short in self.F.shapes and self.single(p) and self.twin(p, 0.45):
                 self.change(p, short)
-        for k, p in enumerate(self.signs):
-            floor, wrong = min(0.14, p.box()[1]), self.strange(p, self.signs[:k])
-
-            def cost(dx, dy, b, over=p.over, floor=floor, wrong=wrong):
-                """a sign never changes its side: what stands under a letter stays under it"""
-                beyond = b[3] + dy - self.top if over else self.low - b[1] - dy
-                no = (b[1] + dy < floor - 1e-6 if over else dy > 0.05) | wrong(dx, dy, b)
-                return np.where(no, np.inf, (dx / 0.13) ** 2 + (dy / 0.22) ** 2 + 40 * np.maximum(0, beyond))
-
-            far = ((0.34, 0.5), (0.6, 0.9)) if p.over else ((0.34, 0.25), (0.5, 0.35))
-            best = self.spot(p, taken, far[0], cost, L.clear) or self.spot(p, taken, far[1], cost, 0.008)
-            if best:
-                p.x, p.y = p.x + best[1], p.y + best[2]
-            good = good and best is not None
-            taken = taken | self.grid.lay([p], L.sign_pen)
+        for _, both in itertools.groupby(self.signs, lambda p: (p.of, p.over)):  # a shadda and its vowel: whichever fits better first
+            both, plans = tuple(both), []
+            for order in itertools.permutations(both) if len(both) < 4 else [both]:
+                ink, signs, total = taken, [], 0
+                for p in map(copy.copy, order):
+                    total += self.place(p, done + signs, ink)
+                    signs, ink = [*signs, p], ink | self.grid.lay([p], L.sign_pen)
+                plans.append((total, len(plans), order, signs, ink))
+            total, _, order, signs, taken = min(plans)
+            for p, q in zip(order, signs):
+                p.x, p.y = q.x, q.y
+            good, done = good and total < BAD, done + signs
         return good
+
+    def place(self, p, others, taken):
+        """moves a sign to the best place that is free -> what it costs, and BAD if it is not a good one.
+        others: the signs that stand already. taken: where there is ink"""
+        floor, wrong = min(0.14, p.box()[1]), self.strange(p, others)
+        # past the letter after it, or before the one before it, a sign would be read with that letter
+        later, sooner = self.bodies.get(p.group + 1, (0, -1e9))[1], self.bodies.get(p.group - 1, (1e9, 0))[0]
+        start, end = self.head(p)
+        later, sooner = min(later, start), max(sooner, end)
+        # a shadda and its vowel stand over each other if they can, and not at the right of a lam, where they would seem to
+        # belong to the alif before it
+        mates = [q.middle()[0] for q in others if self.mates(p, q)]
+        first = p.of == min((q.at for q in self.letters if q.group == p.group), default=-1)
+        two = any(self.mates(p, q) for q in self.signs)
+        lam = two and first and self.text[p.of] == 'ل'
+        after_it = min((q.at for q in self.letters if q.at > p.of), default=-1)
+        joint = two and any(q.over and q.at == after_it and q.group == p.group for q in self.signs)  # nor over the next one, if that has a sign
+        none = np.array([1e9]), np.array([-1e9])
+        after, before = self.sides.get(p.group + 1, none)[1], self.sides.get(p.group - 1, none)[0]
+
+        def cost(dx, dy, b, most=0.05):
+            """a sign never changes its side: what stands under a letter stays under it"""
+            beyond, mid = b[3] + dy - self.top if p.over else self.low - b[1] - dy, (b[0] + b[2]) / 2 + dx
+            astray = np.maximum(0, later - mid) + np.maximum(0, mid - sooner)
+            if p.over:  # nor beyond the stem of a neighbour at its own height
+                row = np.rint((self.ceiling - (b[1] + b[3]) / 2 - dy) / STEP).astype(int)
+                at = lambda side: side[np.clip(row, 0, len(side) - 1)]
+                astray = np.maximum(astray, np.maximum(at(after) - mid, mid - at(before)))
+            no = (b[1] + dy < floor - 1e-6 if p.over else dy > 0.05) | (astray > most) | wrong(dx, dy, b)
+            away = (dx / 0.13) ** 2 + (dy / 0.22) ** 2 + 40 * np.maximum(0, beyond) + 60 * astray + 30 * lam * np.maximum(0, mid - end)
+            if joint:  # the vowel has more freedom: some slant to the left
+                away = away + 60 * np.maximum(0, start - (0 if self.shadda(p) else 0.08) - mid)
+            for x in mates:
+                away = away + np.minimum(2, ((mid - x) / 0.15) ** 2)
+            return np.where(no, np.inf, away)
+
+        far, clear = ((0.34, 0.5), (0.6, 0.9)) if p.over else ((0.34, 0.25), (0.5, 0.35)), self.look.clear
+        best, bad = self.spot(p, taken, far[0], cost, clear) or self.spot(p, taken, far[1], cost, 0.008), 0
+        if not best:
+            best, bad = self.spot(p, taken, far[1], functools.partial(cost, most=9), 0.008), BAD
+        if best:
+            p.x, p.y = p.x + best[1], p.y + best[2]
+        return bad + (best[0] if best else BAD)
+
+    def head(self, p):
+        """the left and the right end of the upper part of the letter that a sign belongs to, or of its lower part"""
+        own = [edge for q in self.letters if q.at == p.at and q.kind == 'letter' for edge, _, small in q.islands() if not small]
+        if not own:
+            return p.home[0], p.home[0]
+        own = np.concatenate(own)
+        end = own[:, 1].max() - 0.2 if p.over else own[:, 1].min() + 0.2
+        part = own[own[:, 1] > end if p.over else own[:, 1] < end]
+        return part[:, 0].min(), part[:, 0].max()
 
     def strange(self, p, others):
         """a test for places where a sign would be misread: beside its own letter, between the letter and its dots or its
-        hamza, beyond a sign of the next letter, or with another fatha or kasra close over it, which would look like tanwin.
-        others: the signs that stand already"""
+        hamza, beyond a sign of the next letter, with another fatha or kasra close over it, which would look like tanwin,
+        a fatha under its shadda, which would be a kasra, or a shadda right under the vowel of another letter, which would
+        then have it. others: the signs that stand already"""
         mine = [q for q in self.letters if q.at == p.at and q.kind == 'letter']
         own, parts = [q.box() for q in mine], []
         for q, b in zip(mine, own):
             parts += [limits(edge) for edge, _, small in q.islands() if small or max(b[2] - b[0], b[3] - b[1]) < 0.3]
         a, b = (min(x[0] for x in own) - self.look.aside, max(x[2] for x in own) + self.look.aside) if own else (-1e9, 1e9)
-        rules = [(q.middle()[0], p.home[0] - q.home[0]) for q in others if q.over == p.over and 0.05 < abs(p.home[0] - q.home[0]) < 0.9]
+        # the order of the signs is that of their letters, also where a font sets letters over each other, as in the word Muhammad
+        ahead = lambda q: q.of - p.of if p.of >= 0 <= q.of != p.of and q.group == p.group else p.home[0] - q.home[0]
+        rules = [(q.middle()[0], ahead(q)) for q in others if q.over == p.over and 0.05 < abs(p.home[0] - q.home[0]) < 0.9]
         low = max([x for x, d in rules if d > 0], default=-1e9) + 0.02
         high = min([x for x, d in rules if d < 0], default=1e9) - 0.02
         twins = [q.box() for q in others if q.at != p.at and q.over == p.over and self.single(q) and self.single(p)]
+        pairs = [(q.box(), q.of == p.of) for q in others if self.mates(p, q) or q.at != p.at and p.over and q.over and self.shadda(p) != self.shadda(q)]
 
         def test(dx, dy, x):
             bad = (x[2] + dx < a) | (x[0] + dx > b) | ((x[0] + x[2]) / 2 + dx < low) | ((x[0] + x[2]) / 2 + dx > high)
@@ -559,9 +762,23 @@ class Line:
                 shared = np.minimum(x[2] + dx, t[2]) - np.maximum(x[0] + dx, t[0]) > 0.2 * min(x[2] - x[0], t[2] - t[0])
                 higher = (x[1] + x[3]) / 2 + dy - (t[1] + t[3]) / 2
                 bad = bad | shared & ((higher < 0 if p.over else higher > 0) if t in parts else np.abs(higher) < 0.3)
+            for t, own in pairs:
+                higher = (x[1] + x[3]) / 2 + dy - (t[1] + t[3]) / 2
+                shared = np.minimum(x[2] + dx, t[2]) - np.maximum(x[0] + dx, t[0])
+                if own:  # beside it, the vowel may stand as high as the shadda, and over it, it must stand higher
+                    bad = bad | ((-higher if self.shadda(p) else higher) < np.where(shared > 0, 0.05, -0.08))
+                else:
+                    bad = bad | (shared > 0.15 * min(x[2] - x[0], t[2] - t[0])) & (np.abs(higher) < 0.3)
             return bad
 
         return test
+
+    def shadda(self, p):
+        return p.name == self.F.chars.get(0x651)
+
+    def mates(self, p, q):
+        """whether two signs are a shadda and the vowel of the same letter, both over it"""
+        return p.of == q.of and p.over and q.over and self.shadda(p) != self.shadda(q)
 
     def single(self, p):
         """whether a sign is one slanted stroke, a fatha or a kasra. A font can have several of them, as FTH_01 to FTH_09"""
@@ -603,7 +820,7 @@ class Line:
             others = self.ink | self.shut | self.grid.lay([q for q in self.signs if q is not p], L.sign_pen)
             for n in range(most, 1, -1):
                 name = f'{p.name[:3]}_0{n}'
-                if name not in self.F.shapes:
+                if name not in self.F.shapes or name in PLAIN:
                     continue
                 q = Piece(self.path, name, p.x, p.y, 'sign', p.at)
                 x, y = q.middle()
@@ -615,74 +832,12 @@ class Line:
                     rest -= n > L.fatha
                     break
 
-    def decorate(self):
-        """fills what is still empty, the largest hole first"""
-        L, g, F = self.look, self.grid, letters.font(self.small)
-        taken = self.taken | self.shut
-
-        def keep(q):
-            nonlocal taken
-            self.ornaments.append(q)
-            taken = taken | g.lay([q], L.small_pen)
-
-        # an undotted letter gets its own small letter under it, where there is room
-        for p in self.letters:
-            name = OWN.get(self.text[p.at]) if p.kind == 'letter' else None
-            if name not in F.shapes or len(p.islands()) > 1:
-                continue
-            b, q = p.box(), Piece(self.small, name, 0, 0, 'ornament', p.at)
-            o = q.box()
-            q.x, q.y = (b[0] + b[2] - o[0] - o[2]) / 2, max(self.foot, b[1] - 0.2) - o[1]
-            cost = lambda dx, dy, b: np.where(b[1] + dy < self.foot - 0.5 * g.step, np.inf, (dx / 0.16) ** 2 + (dy / 0.14) ** 2)
-            best = self.spot(q, taken, (0.2, 0.2), cost, L.clear)
-            if best and best[0] < 1.6:
-                q.x, q.y = q.x + best[1], q.y + best[2]
-                keep(q)
-
-        def cost(dx, dy, b):
-            top, foot = b[3] + dy, b[1] + dy
-            out = (top > self.top + 0.5 * g.step) | (foot < self.foot - 0.5 * g.step) | (b[0] + dx < self.left) | (b[2] + dx > self.right)
-            edge = np.minimum(np.abs(self.top - top), np.abs(foot - self.foot))  # near a straight line it stands on it
-            return np.where(out, np.inf, (dx / 0.12) ** 2 + (dy / 0.12) ** 2 + 1.2 * np.minimum(1, edge / 0.16))
-
-        r0, r1 = round((g.y1 - self.top) / g.step), round((g.y1 - self.foot) / g.step)
-        c0, c1 = round((self.left - g.x0) / g.step), round((self.right - g.x0) / g.step)
-        given_up = np.zeros_like(taken)
-        for _ in range(160):
-            far = reach(taken, 60)
-            far[given_up] = 0
-            room = far[r0 : r1 + 1, c0 : c1 + 1]
-            i, j = np.unravel_index(np.argmax(room), room.shape)
-            if room[i, j] * g.step < L.hole:
-                break
-            i, j = i + r0, j + c0
-            px, py = g.x0 + j * g.step, g.y1 - i * g.step
-            # the kind that is rarer near this place comes first
-            crowd = dict.fromkeys(ORNAMENTS, 0.0)
-            for q in self.ornaments:
-                if q.name in crowd:
-                    x, y = q.middle()
-                    crowd[q.name] += 1 / (0.1 + math.hypot(x - px, y - py)) ** 2
-            for size, name in ((s, n) for s in L.sizes for n in sorted(crowd, key=crowd.get)):
-                q = Piece(self.small, name, 0, 0, 'ornament', 0, size)
-                x, y = q.middle()
-                q.x, q.y = px - x, py - y
-                best = self.spot(q, taken, (0.16, 0.16), cost, L.air)
-                if best and best[0] < 2.6:
-                    q.x, q.y = q.x + best[1], q.y + best[2]
-                    keep(q)
-                    break
-            else:
-                n = max(2, int(0.05 / g.step))
-                given_up[max(0, i - n) : i + n + 1, max(0, j - n) : j + n + 1] = True
-        self.taken = self.taken | g.lay(self.ornaments, L.small_pen)
-
     # ------------------------------------------------------------ what comes out
     def joined(self, ink, g):
         """the letters with a smooth edge where a stroke that was drawn out meets them"""
         col, row = lambda x: round((x - g.x0) / g.step), lambda y: round((g.y1 - y) / g.step)
         soft, rim = float(0.011 / g.step), round(0.04 / g.step)
-        for p, _ in self.strokes:
+        for p in self.strokes:
             x0, y0, x1, y1 = p.box()
             for x in (x0 + 0.03, x1 - 0.03):
                 a, b, c, d = col(x - 0.07), col(x + 0.07), row(y1 + 0.06), row(y0 - 0.03)
@@ -707,7 +862,7 @@ class Line:
         c, d = max(0, int(base - (y1 + 0.1) * em)), min(h, int(base - (y0 - 0.1) * em) + 1)
         g = Grid(0, 0, 0, 0, 1 / (em * fine))
         g.x0, g.y1, g.w, g.h = mid + (a - cx) / em, (base - c) / em, (b - a) * fine, (d - c) * fine
-        ink = self.joined(g.lay(self.letters, L.pen, 0, True), g) | g.lay(self.signs, L.sign_pen, 0, True) | g.lay(self.ornaments, L.small_pen, 0, True)
+        ink = self.joined(g.lay(self.letters, L.pen, 0, True), g) | g.lay(self.signs, L.sign_pen, 0, True)
         out = np.zeros((h, w), np.float32)
         out[c:d, a:b] = ink.reshape(d - c, fine, b - a, fine).mean((1, 3), dtype=np.float32)
         return out

@@ -20,7 +20,8 @@ In Claude Code: `/plugin install arabic-reviewed-translation --marketplace ahmed
 
 1. **Upload the book.** Attach a PDF, or pictures of the pages, to a new chat and write "Translate this book." If it stops partway through a long book, write "go on".
 2. **Fill in the Excel.** You get a working PDF and an Excel with two parts. *Review decisions* has the doubtful words, with the same numbers as in the PDF and suggestions to pick from. *Glossary* has the words that are translated in the same way in the whole book. Leave a yellow cell empty if the English is right. You can share the Excel and fill it in together: each person can do a part, because an empty cell counts as no opinion, and only real answers that differ leave a question open.
-3. **Upload the Excel.** The text is changed, and you get the final PDF and Word file. This works in any chat that has the skill, because the Excel holds the whole book.
+3. **Upload the Excel.** The text is changed. This works in any chat that has the skill, because the Excel holds the whole book.
+4. **Choose the front page.** When the review is done, you see your book with six front pages and pick one: red, green or brown, in thuluth or naskh. Then you get the final PDF and Word file.
 
 ## Checked in Shamela
 
@@ -40,18 +41,20 @@ A sharp photo or a scan at 300 dpi is best. In a test with printed pages that we
 
 ## The front page
 
-![Three front pages with different titles and colours, drawn as leather bindings with gold and silver foil, with the title in Arabic calligraphy and in English](front.jpg)
+![Three front pages drawn as leather bindings with gold and silver foil: in red and in brown with the Arabic in thuluth, and in green with the Arabic in naskh](front.jpg)
 
-The PDF and the Word file open with the same front page. It is drawn as an Arabic binding: black leather with a grain, foils of gold, silver and red pressed into it, a border of arabesque, and the title standing up in gold, in Arabic and in English. Nothing in it is a stock picture. The ornament, the leather and the foil are all computed when the book is made.
+The PDF and the Word file open with the same front page. It is drawn as an Arabic binding: black leather with a grain, foils of gold, silver and one colour pressed into it, a border of arabesque, and the title standing up in gold, in Arabic and in English. Nothing in it is a stock picture. The border, the leather and the foil are all computed when the book is made.
 
-The Arabic title is set the way a calligrapher sets a title, in the thuluth of Ali Moshref:
+You choose it when the review is done: red, green or brown, with the Arabic in thuluth or in naskh. You can change your mind later and ask for another one.
 
-- a word is stretched where a calligrapher would do it, for example after the teeth of a seen, until it fills its field. A kashida (ـ) in the title says where, if you want to decide it yourself;
-- the words are moved together until they lock into each other, and the strokes are made heavier along the edge of the pen;
-- every vowel sign stands by its own letter, on its own side and in its own order, and the holes between are filled with the small signs that calligraphers use for this;
-- a title is broken into the rows that fill its field best, and made smaller until every letter and every vowel sign has its place.
+The Arabic is set the way a calligrapher sets it, in the thuluth and the naskh of Ali Moshref:
 
-You can ask for naskh or kufi in place of thuluth, for another colour in place of the red (green, navy and brown look well), or attach a font file of your own for the title. The letters come from a font and their arrangement from a program, so it is not the work of a calligrapher. For a printed edition a calligrapher is still the better choice.
+- a word is stretched where a calligrapher would do it, for example after the teeth of a seen, until the title fills its field. A kashida (ـ) in the title says where, if you want to decide it yourself;
+- the letters of a word stand close together and at even distances, also over the tail of a waw, and the distance between two words is always the larger one;
+- every vowel sign stands by its own letter, on its own side and in its own order. Nothing else is added: what stands on the page are letters, dots and vowel signs;
+- a title is broken into the rows that fill its field best, and made smaller until every letter and every vowel sign has its place. The name of the author takes the whole width of its field.
+
+You can also attach a font file of your own for the Arabic. The letters come from a font and their arrangement from a program, so it is not the work of a calligrapher. For a printed edition a calligrapher is still the better choice.
 
 ## English that reads as English
 
@@ -75,4 +78,4 @@ The code and the instructions are under the [MIT licence](LICENSE). You can use 
 
 ## If you change the code
 
-`SKILL.md` and `how-to-translate.md` tell the AI what to do. `engine.py` has the commands, and `core` has one file for each job: `scan.py` for pictures, `ocr.py` for the machine reading, `shamela.py` and `trace.py` for looking things up, `book.py` for the text files, `audit.py` for the checks, `decisions.py` and `excel.py` for the questions and answers, `pdf.py` and `word.py` for the finished book, `cover.py` for the front page, with `khatt.py` and `letters.py` for its lettering, `arabesque.py` for its ornament and `foil.py` for the leather and the gold. `python -m pytest tests` runs everything on a small example, which takes about six minutes.
+`SKILL.md` and `how-to-translate.md` tell the AI what to do. `engine.py` has the commands, and `core` has one file for each job: `scan.py` for pictures, `ocr.py` for the machine reading, `shamela.py` and `trace.py` for looking things up, `book.py` for the text files, `audit.py` for the checks, `decisions.py` and `excel.py` for the questions and answers, `pdf.py` and `word.py` for the finished book, `cover.py` for the front page, with `khatt.py` and `letters.py` for its lettering, `arabesque.py` for its ornament and `foil.py` for the leather and the gold. `python -m pytest tests` runs everything on a small example, which takes about twelve minutes.

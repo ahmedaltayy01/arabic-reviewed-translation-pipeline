@@ -48,6 +48,8 @@ HELP = """
   answer FILE.xlsx [FILES]    the sheet came back: the text is changed. With --unfinished, empty cells stay open
   answer NAME 3=2 7="words"   the same for answers that were written in the chat. With "rest", all others are kept
   done NAME                   the work that came out of the answers is finished
+  covers NAME                 a picture of the front pages to choose from, when the review is done
+  cover NAME green naskh      the front page that the person chose: red, green or brown, in thuluth or naskh
   build NAME                  the final PDF, the Word file and the Excel sheet as the book stands now
   status NAME                 where the book stands and what comes next
 """
@@ -352,9 +354,9 @@ def review(args):
     if not check([n], quiet=True, tracing=False):
         return print(f'\nThese come first. Then run "{command("review " + n)}" again.')
     Q = decisions.questions(b)
-    if not Q:
-        return build([n])
     first, last, done, following = progress(b)
+    if not Q:  # the front page is chosen once, when the whole book is done
+        return covers([n]) if following > last and not chosen(b) else build([n])
     file, on_page, where = output(b, '-working.pdf'), {}, {}
     try:
         pdf = Pdf(b, Quran(), surah_names(), decisions.marks(Q))
@@ -523,6 +525,69 @@ def done(args):
     review([name(b)])
 
 
+# ---------------------------------------------------------------- the front page
+def chosen(b):
+    """whether the person has chosen the front page. The settings of a new book are empty, and those of an older one hold
+    the red and the thuluth that every book had"""
+    look = b.cfg.get('design', {})
+    colour, hand = (str(look.get(x) or '').strip().lower() for x in ('front_colour', 'title_hand'))
+    return colour not in ('', '#5e141b') or hand == 'naskh'
+
+
+def covers(args):
+    """the front pages in one picture, for the person to choose from"""
+    from core import cover
+
+    b = open_book(args[0])
+    n, file = name(b), output(b, '-covers.jpg')
+    try:
+        picture, hands = cover.choices(b.cfg, b.cfg['edition'].get('state', ''), os.path.join(HERE, 'fonts'), b.dir)
+    except Exception:  # the front page cannot be drawn here, so there is nothing to choose
+        return build([n])
+    with open(file, 'wb') as f:
+        f.write(picture)
+    print(f'\nShow the person this picture: {rel(file)}')
+    print(
+        'Ask in one message which front page they want: the colour (red, green or brown)'
+        + (' and the script (thuluth or naskh)' if hands else '')
+        + '. If this chat has buttons for questions, use them. Then wait for the answer.'
+    )
+    example = 'green naskh' if hands else 'green'
+    print(f'With the answer, for example {example}, run: {command(f"cover {n} {example}")}')
+    print(f'If they do not mind, or nobody is there to ask, run: {command(f"cover {n} red thuluth")}')
+
+
+def cover(args):
+    """notes the front page that was chosen and makes the final files, if nothing else is open"""
+    from core.cover import COLOURS
+    from core.khatt import HANDS
+
+    b, said = open_book(args[0]), [x.strip('.,;').lower() for x in ' '.join(args[1:]).split()]
+    colour, hand = ([x for x in said if x in names] for names in (COLOURS, HANDS))
+    strange = [x for x in said if x not in (*COLOURS, *HANDS, 'and', 'in')]
+    if strange or len(colour) > 1 or len(hand) > 1 or not (colour or hand):
+        sys.exit(
+            (f'Not known: {", ".join(strange)}. ' if strange else 'Name one colour and one script. ')
+            + f'The colours are {", ".join(COLOURS)}, and the scripts are {" and ".join(HANDS)}. '
+            f'For example: {command(f"cover {name(b)} green naskh")}'
+        )
+    look = b.cfg.get('design', {})
+    for now, names, key in (colour, COLOURS, 'front_colour'), (hand, HANDS, 'title_hand'):
+        if not now:  # only one of the two was named: the other one stays as it is
+            old = str(look.get(key) or '').strip()
+            other = key == 'front_colour' and re.fullmatch('#[0-9A-Fa-f]{6}', old) and old.lower() != '#5e141b'
+            now.append(old if other else old.lower() if old.lower() in names else next(iter(names)))
+    colour, hand = colour[0], hand[0]
+    try:
+        project.settle(b, front_colour=colour, title_hand=hand)
+    except ValueError:  # somebody has written the file in a way that is not expected
+        sys.exit(f'Write this into the part [design] of {rel(b.path("book.toml"))}: front_colour = "{colour}" and title_hand = "{hand}"')
+    print(f'The front page is {colour}, in {hand}.')
+    if not b.chapters or project.to_do(b) or any(f.open for _, f in b.flags()):
+        return print('It is used when the book is finished.')
+    build([name(b)])
+
+
 # ---------------------------------------------------------------- the finished files
 def build(args):
     from core import excel
@@ -581,6 +646,8 @@ def build(args):
             'A clearer picture of the page would close the gap.'
         )
     print('Say also: to change something later, write it into this Excel and upload it again, in any chat.')
+    if following > last and not chosen(b):
+        print(f'The person has not chosen the front page yet. The choice is shown by {command("covers " + name(b))}')
 
 
 def status(args):
@@ -733,7 +800,7 @@ def quotes(args):
     print(f'Give the person this file: {rel(file)}. Each quotation has a link to its page in Shamela.')
 
 
-COMMANDS = (start, add, pages, check, fine, find, lookups, found, quotes, review, answer, done, build, status)
+COMMANDS = (start, add, pages, check, fine, find, lookups, found, quotes, review, answer, done, covers, cover, build, status)
 COMMANDS = {f.__name__: f for f in COMMANDS}
 
 

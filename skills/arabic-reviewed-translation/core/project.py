@@ -4,6 +4,7 @@ import binascii
 import glob
 import hashlib
 import io
+import json
 import os
 import re
 import shutil
@@ -61,6 +62,34 @@ def progress(b):
     done = b.covered() | set(c.get('no_text', []))
     done = {n for n in done if first <= n <= last}
     return first, last, done, max(done, default=first - 1) + 1
+
+
+def settle(b, **design):
+    """writes settings of the part [design] into book.toml. Everything else there stays as it is"""
+    with open(b.path('book.toml'), encoding='utf-8-sig') as f:
+        lines = f.read().rstrip('\n').split('\n')
+    parts = [i for i, x in enumerate(lines) if re.match(r'\s*\[', x)] + [len(lines)]
+    start = next((i for i in parts[:-1] if re.match(r'\s*\[\s*design\s*\]', lines[i])), None)
+    if start is None:
+        start = len(lines)
+        lines.append('[design]')
+        parts.append(len(lines))
+    end = next(i for i in parts if i > start)
+    for key, value in design.items():
+        said = json.dumps(value, ensure_ascii=False)
+        for i in range(start + 1, end):
+            if m := re.match(rf'(\s*{key}\s*=\s*)("(?:[^"\\]|\\.)*"|\'[^\']*\'|[^#\s]*)(.*)', lines[i]):
+                remark, before = m[3].lstrip(), m[1] + said + (' ' if m[3].strip() else '')
+                lines[i] = before.ljust(len(lines[i]) - len(remark)) + remark  # which keeps its column
+                break
+        else:
+            lines.insert(start + 1, f'{key} = {said}')
+            end += 1
+    text = '\n'.join(lines) + '\n'
+    if not design.items() <= tomllib.loads(text)['design'].items():
+        raise ValueError('book.toml could not be changed')
+    with open(b.path('book.toml'), 'w', encoding='utf-8') as f:
+        f.write(text)
 
 
 def to_do(b):

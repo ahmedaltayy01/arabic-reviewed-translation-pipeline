@@ -6,95 +6,17 @@ import csv
 import datetime
 import json
 import os
-import itertools
 import re
-import shutil
 import subprocess
-import sys
 import threading
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
 
 import pytest
 from openpyxl import load_workbook
 from PIL import Image
 
-SKILL = Path(__file__).resolve().parent.parent / 'skills' / 'arabic-reviewed-translation'
-EXAMPLE = SKILL / 'example'
-sys.path.insert(0, str(SKILL))
-os.environ['SHAMELA_ADDRESS'] = 'http://127.0.0.1:9'  # nothing answers there, so that no test asks the real library
-
-
-def engine(folder, *args, fails=False):
-    r = subprocess.run(
-        [sys.executable, str(SKILL / 'engine.py'), *map(str, args)], cwd=folder, capture_output=True, text=True
-    )
-    assert bool(r.returncode) == fails, r.stdout + r.stderr
-    return r.stdout + r.stderr
-
-
-def keys(text):
-    return re.findall(r'(?m)^  (\d\d:[0-9a-f]{10})', text)
-
-
-def put_text(folder, book='print', change=lambda t: t):
-    to = folder / 'books' / book
-    for f in (EXAMPLE / 'text').glob('*.txt'):
-        (to / 'text' / f.name).write_text(change(f.read_text(encoding='utf-8')), encoding='utf-8')
-    shutil.copy(EXAMPLE / 'glossary.csv', to)
-    settings = (EXAMPLE / 'book.toml').read_text(encoding='utf-8')
-    file = re.search(r'(?m)^file = .*$', (to / 'book.toml').read_text(encoding='utf-8'))[0]
-    (to / 'book.toml').write_text(re.sub(r'(?m)^file = .*$', file, settings), encoding='utf-8')
-    return to
-
-
-def accept_all(folder, book='print'):
-    found = keys(engine(folder, 'check', book))
-    if found:
-        engine(folder, 'fine', book, *found, 'looked at in the test')
-    assert 'Nothing is left to look at' in engine(folder, 'check', book)
-
-
-@pytest.fixture(scope='session')
-def started_once(tmp_path_factory):
-    folder = tmp_path_factory.mktemp('started')
-    engine(folder, 'start', EXAMPLE / 'scan' / 'print.pdf')
-    return folder
-
-
-@pytest.fixture(scope='session')
-def reviewed_once(started_once, tmp_path_factory):
-    folder = tmp_path_factory.mktemp('reviewed')
-    shutil.copytree(started_once, folder, dirs_exist_ok=True)
-    put_text(folder)
-    accept_all(folder)
-    engine(folder, 'review', 'print')
-    return folder
-
-
-@pytest.fixture
-def started(started_once, tmp_path):
-    shutil.copytree(started_once, tmp_path, dirs_exist_ok=True)
-    return tmp_path
-
-
-@pytest.fixture
-def reviewed(reviewed_once, tmp_path):
-    shutil.copytree(reviewed_once, tmp_path, dirs_exist_ok=True)
-    return tmp_path
-
-
-def sheet(folder, book='print'):
-    return folder / 'books' / book / 'output' / f'{book}-review.xlsx'
-
-
-def cells(ws, title):
-    """{head: column} and the first row under the head row"""
-    for row in ws.iter_rows():
-        if any(c.value == title for c in row):
-            return {c.value: c.column for c in row if c.value}, row[0].row + 1
-    raise AssertionError(title)
+from conftest import EXAMPLE, accept_all, cells, engine, finish, keys, put_text, sheet
 
 
 # ---------------------------------------------------------------- reading
@@ -220,7 +142,7 @@ def test_answers_change_the_text_in_another_place(reviewed, tmp_path_factory):
 
 def test_empty_sheet_keeps_everything_and_finishes(reviewed, tmp_path_factory):
     empty = tmp_path_factory.mktemp('another')
-    said = engine(empty, 'answer', sheet(reviewed))
+    said = finish(empty, engine(empty, 'answer', sheet(reviewed)))
     out = empty / 'books' / 'print' / 'output'
     assert 'the book is finished' in said and (out / 'print.pdf').exists() and (out / 'print.docx').exists()
     assert not (out / 'print-working.pdf').exists()
@@ -281,7 +203,7 @@ def test_unclear_word_goes_through_the_excel(started):
     text = ''.join(f.read_text(encoding='utf-8') for f in (started / 'books' / 'print' / 'text').glob('*.txt'))
     arabic = [x for x in text.split('\n') if x.startswith('ar:')]
     assert not any('⟦' in x for x in arabic)  # the marks are gone
-    assert 'the book is finished' in said
+    assert 'the book is finished' in finish(started, said)
 
 
 def test_a_gap_shows_its_sentence_and_its_picture(started):
@@ -304,7 +226,7 @@ def test_a_gap_shows_its_sentence_and_its_picture(started):
     assert 'فَأَنَّى' in str(ws.cell(r, head['Arabic']).value) and len(ws._images) == 1
     another = started / 'another'
     another.mkdir()
-    said = engine(another, 'answer', sheet(started))  # nobody could read it either: the gap stays, and is named
+    said = finish(another, engine(another, 'answer', sheet(started)))  # nobody could read it either: the gap stays, and is named
     assert 'the book is finished' in said and 'words that nobody could read' in said
     said = engine(started, 'answer', 'print', '1=بالحرام', 'rest')
     assert 'The page says: بالحرام' in said and '1 answer needs work' in said
@@ -712,7 +634,7 @@ def test_an_answer_survives_a_repair_of_the_arabic(reviewed):
     arabic = next(line for line in block.split('\n') if line.startswith('ar: '))
     file.write_text(text.replace(arabic, arabic + ' وكلمة', 1), encoding='utf-8')  # a word was added to the Arabic
     said = engine(reviewed, 'answer', 'old.xlsx')
-    assert '(Omar)' in said and f'en: ' in all_text(reviewed) and shown[1] in all_text(reviewed)
+    assert '(Omar)' in said and 'en: ' in all_text(reviewed) and shown[1] in all_text(reviewed)
 
 
 def test_an_answer_that_fits_nowhere_is_not_lost_in_silence(reviewed):
@@ -748,7 +670,7 @@ def test_the_pages_of_a_passage_are_written_back():
 
 def test_the_finished_word_file_has_no_working_glossary(reviewed, tmp_path_factory):
     empty = tmp_path_factory.mktemp('finished')
-    engine(empty, 'answer', sheet(reviewed))
+    finish(empty, engine(empty, 'answer', sheet(reviewed)))
     xml = zipfile.ZipFile(empty / 'books' / 'print' / 'output' / 'print.docx').read('word/document.xml').decode()
     assert 'Working Glossary' not in xml and 'The First Hadith' in xml
 
@@ -820,289 +742,3 @@ def test_plain_english_is_counted(started):
     # a verse or a hadith may open as its Arabic opens
     hadith = point(lambda t: t.replace('en: “Actions are only', 'en: “And indeed actions are only', 1))
     assert not hadith.finds
-
-
-# ---------------------------------------------------------------- version 1.8: the front page as a binding
-FONTS = str(SKILL / 'fonts')
-THULUTH = str(SKILL / 'fonts' / 'AMoshrefThulth_400Regular.ttf')
-TITLES = (
-    'الْإِعْلَامُ بِتَوْضِيحِ نَوَاقِضِ الْإِسْلَامِ', 'كِتَابُ التَّوْحِيدِ', 'الْعَقِيدَةُ الْوَاسِطِيَّةُ', 'رِيَاضُ الصَّالِحِينَ', 'صَحِيحُ الْبُخَارِيِّ',
-    'كَشْفُ الشُّبُهَاتِ', 'لُمْعَةُ الِاعْتِقَادِ', 'زَادُ الْمَعَادِ فِي هَدْيِ خَيْرِ الْعِبَادِ', 'تَفْسِيرُ الْقُرْآنِ الْعَظِيمِ', 'سِيَرُ أَعْلَامِ النُّبَلَاءِ',
-)
-
-
-def book(ar_1, ar_2='', en='A Clear Exposition', author='Yaḥyā ibn Sharaf al-Nawawī', author_ar='يَحْيَى بْنِ شَرَفٍ النَّوَوِيِّ', **design):
-    return {'title': {'ar_1': ar_1, 'ar_2': ar_2, 'en': en}, 'people': {'author': author, 'author_ar': author_ar}, 'edition': {}, 'design': design}
-
-
-BOOKS = {
-    'one word': book('الْإِعْلَامُ', 'بِتَوْضِيحِ نَوَاقِضِ الْإِسْلَامِ', 'A Clear Exposition of the Nullifiers of Islam'),
-    'long': book(LONG[0], 'حَدِيثَانِ لِلتَّجْرِبَةِ', LONG[1]),
-    'long author': book(
-        'الْأَدَبُ الْمُفْرَدُ', '', 'Explanation of Kitāb al-Tawḥīd', 'Abū ʿAbd Allāh Muḥammad ibn Ismāʿīl ibn Ibrāhīm al-Bukhārī',
-        'أَبِي عَبْدِ اللَّهِ مُحَمَّدِ بْنِ إِسْمَاعِيلَ بْنِ إِبْرَاهِيمَ الْبُخَارِيِّ',
-    ),
-    'no author': book('مَجْمُوعُ الرَّسَائِلِ', 'الْجُزْءُ الْأَوَّلُ', 'A Collection of Short Treatises', '', ''),
-    'no Arabic title': book('', '', 'Notes on the Creed of the Early Muslims'),
-    'Urdu letters': book('سیرت النبی', 'پہلا حصہ', 'The Life of the Prophet', 'Shiblī Nuʿmānī', 'شبلی نعمانی'),
-}
-
-
-@pytest.mark.parametrize('hand', ['thuluth', 'naskh', 'kufi'])
-@pytest.mark.parametrize('name', list(BOOKS))
-def test_nothing_on_the_front_page_touches_a_frame(name, hand):
-    """it is measured on the finished page: no cell of the lettering lies on the gold or the silver of a frame"""
-    import numpy as np
-
-    from core.cover import Front
-    from core.khatt import bare
-
-    cfg = {**BOOKS[name], 'design': {'title_hand': hand}}
-    front = Front(cfg, 'English translation', FONTS, '', 90)
-    flat, raised = front.sheets()
-    frames = np.maximum(flat[..., 0], flat[..., 2])
-    assert (np.minimum(frames, raised) > 0.5).sum() == 0
-    # and every word of the title and of the name is there, in its order
-    said = ' '.join(bare(line.text) for line, *_ in front.lettering).replace('تَأْلِيفُ', ' ').split()
-    wanted = ' '.join((cfg['title']['ar_1'], cfg['title']['ar_2'], cfg['people']['author_ar'])).split()
-    assert said == wanted
-    assert raised.max() == 1
-
-
-def test_the_title_fills_its_field(monkeypatch):
-    """a short title is stacked and stretched until its field is full. One that leaves much of it free stands between two
-    crests"""
-    from core import cover
-    from core.khatt import bare
-
-    crests = []
-    draw = cover.A.crest
-    monkeypatch.setattr(cover.A, 'crest', lambda *a: (crests.append(a), draw(*a)))
-
-    def rows(*title, **design):
-        crests.clear()
-        front = cover.Front(book(*title, author='', author_ar='', **design), '', FONTS, '', 40)
-        front.compose()
-        return [bare(line.text) for line, *_ in front.lettering], min(front.free), len(crests), front.lettering
-
-    said, free, drawn, lines = rows('كِتَابُ الْعِلْمِ')
-    assert said == ['كِتَابُ', 'الْعِلْمِ'] and free < 8 and drawn == 2
-    assert all(line.strokes for line, *_ in lines)
-    said, free, drawn, lines = rows('تَحَدِّي أَهْلِ الْإِلْحَادِ', 'وَالطُّغْيَانِ')
-    assert said == ['تَحَدِّي', 'أَهْلِ الْإِلْحَادِ', 'وَالطُّغْيَانِ'] and free < 8 and drawn == 2
-    assert lines[0][1] == lines[1][1] > 1.3 * lines[2][1]  # the first part is the large one
-    said, free, drawn, lines = rows('الشَّرِيعَةُ', title_hand='kufi')
-    assert said == ['الشَّرِيعَةُ'] and free > 11 and drawn == 4
-
-
-def test_rows_end_where_it_reads_well():
-    from core.cover import rows_of
-
-    def rows(text, n):
-        return rows_of(text.split(), n, lambda w: len(w) + 1)
-
-    assert rows('ʿAbdullāh ibn ʿAbd al-Raḥmān al-Saʿd', 2) == ['ʿAbdullāh', 'ibn ʿAbd al-Raḥmān al-Saʿd']
-    assert rows('Aḥmad ibn ʿAbd al-Ḥalīm Ibn Taymiyyah', 2) == ['Aḥmad ibn ʿAbd al-Ḥalīm', 'Ibn Taymiyyah']
-    assert rows('The Book of Knowledge', 2) == ['The Book', 'of Knowledge']
-    assert rows('سُنَنُ أَبِي دَاوُدَ', 2) == ['سُنَنُ', 'أَبِي دَاوُدَ']
-    assert rows('One', 1) == ['One'] and rows('One', 2) is None
-
-
-@pytest.mark.parametrize(('hand', 'titles'), [('thuluth', (*TITLES, 'سُنَنُ أَبِي دَاوُدَ')), ('naskh', (*TITLES[1:4], 'بُلُوغُ الْمَرَامِ')), ('kufi', (*TITLES[1:4], 'تَحَدِّي أَهْلِ الْإِلْحَادِ'))])
-def test_no_vowel_sign_is_lost_on_the_front_page(hand, titles):
-    """on the page a row has neighbours and the edge of its field. All its signs have to be there all the same, inside the
-    field, each by its own letter, not between the letter and its dots or hamza, and without two strokes that look like
-    tanwin"""
-    import numpy as np
-
-    from core import khatt
-    from core.cover import INNER, UPPER, Front, Room
-
-    for title in titles:
-        words = title.split()
-        one, two = (' '.join(words[:2]), ' '.join(words[2:])) if len(words) > 2 else (title, '')
-        front = Front(book(one, two, author='', author_ar='', title_hand=hand), '', FONTS, '', 40)
-        front.compose()
-        page = Room([(0, 0), (1, 0), (1, 1)], 0)
-        inks = [page.ink(*row) for row in front.lettering]
-        for a, b in itertools.combinations(inks, 2):
-            assert not (a & b).any(), f'{title}: two rows touch'
-        rows = np.nonzero(np.any(inks, axis=(0, 2)))[0] * Room.STEP
-        assert INNER + 2 < rows[0] and rows[-1] < UPPER - 2, f'{title}: ink outside the field'
-        assert sum(len(line.signs) for line, *_ in front.lettering) == sum(c in khatt.SIGNS for c in title), title
-        for line, *_ in front.lettering:
-            for p in line.signs:
-                mine = [q for q in line.letters if q.at == p.at and q.kind == 'letter']
-                own, b = [q.box() for q in mine], p.box()
-                assert min(x[0] for x in own) - 0.06 < b[2] and b[0] < max(x[2] for x in own) + 0.06, f'{title}: {p.name} is not by its letter'
-                for q, x in zip(mine, own):
-                    for edge, _, small in q.islands():
-                        t = khatt.limits(edge)
-                        if (small or max(x[2] - x[0], x[3] - x[1]) < 0.3) and min(b[2], t[2]) - max(b[0], t[0]) > 0.25 * min(b[2] - b[0], t[2] - t[0]):
-                            assert (b[1] + b[3] > t[1] + t[3]) == p.over, f'{title}: {p.name} is between its letter and the dots or the hamza'
-            strokes = [p for p in line.signs if line.single(p)]
-            for p, q in itertools.combinations(strokes, 2):
-                a, b = p.box(), q.box()
-                shared = min(a[2], b[2]) - max(a[0], b[0])
-                over_each_other = shared > 0.3 * min(a[2] - a[0], b[2] - b[0]) and abs(a[1] + a[3] - b[1] - b[3]) / 2 < 0.28
-                assert not (p.over == q.over and over_each_other), f'{title}: {p.name} and {q.name} look like tanwin'
-
-
-def test_a_title_that_suits_no_sign_still_gives_a_page(monkeypatch):
-    """if no arrangement has room for every sign, the page is made all the same, and the search for one has an end"""
-    from core.cover import Front
-
-    seat = Front.seat
-    monkeypatch.setattr(Front, 'seat', staticmethod(lambda rows, room: (seat(rows, room)[0], False)))
-    front = Front(book('كِتَابُ الْعِلْمِ', author='', author_ar=''), '', FONTS, '', 40)
-    front.compose()
-    assert len(front.lettering) in (1, 2) and front.tries < 170
-
-
-def test_a_stroke_is_drawn_out_in_its_middle():
-    """its two ends stay as they are in the font, so that they meet the letters without a step"""
-    import numpy as np
-
-    from core import khatt
-
-    line = khatt.Line(THULUTH, 'الْإِلْحَادِ', want=3.2)
-    (stroke, long), = line.strokes
-    edge = khatt.outline(THULUTH, stroke.name)[0][0]
-    drawn = stroke.drawn(edge)
-    assert stroke.wide > 1.5 and len(drawn) > len(edge)
-    assert abs(np.ptp(drawn[:, 0]) - np.ptp(edge[:, 0]) - long * (stroke.wide - 1)) < 0.01
-    for end, sign in ((edge[:, 0].min(), 1), (edge[:, 0].max(), -1)):
-        there = drawn[:, 0].min() if sign == 1 else drawn[:, 0].max()
-        natural = {round(float(y), 3) for x, y in edge if abs(x - end) < 0.012}
-        kept = {round(float(y), 3) for x, y in drawn if abs(x - there) < 0.014}
-        assert natural <= kept
-
-
-def test_a_title_too_full_for_its_signs_is_made_smaller():
-    """the kasra under the last letters needs room under the row. It once stood in the English field instead"""
-    from core.cover import Front
-
-    front = Front(book('صَحِيحُ الْبُخَارِيِّ', author='', author_ar=''), '', FONTS, '', 40)
-    front.compose()
-    line, em, _, base = front.lettering[-1]
-    under = [p for p in line.signs if not p.over]
-    assert len(under) == 2 and all(base - p.box()[1] * em < 110 for p in under)
-
-
-def test_a_word_is_stretched_where_a_calligrapher_would_do_it():
-    from core import khatt
-
-    def between(text):
-        place = khatt.joints(text)[0][0]
-        base = [c for c in text[:place] if c not in khatt.SIGNS]
-        return base[-1] + text[place]
-
-    assert between('الْإِسْلَامِ') == 'سل'  # after the teeth of the seen
-    assert between('الْأُصُولِيَّةُ') == 'صو'  # after the loop of the sad
-    assert between('الْعَقِيدَةُ') == 'يد'  # before a last dal
-    assert between('كِتَابُ') == 'تا'  # before an alif
-    assert between('الْإِعْلَامُ') == 'عل'  # before lam alif
-    assert khatt.joints('اللَّهُ') == [] and khatt.joints('دَارُ') == []  # the name of Allah is not taken apart
-    assert between('الْعِـلْمِ') == 'عـ'  # a kashida in the settings decides it
-    natural = khatt.Line(THULUTH, 'الْإِعْلَامُ')
-    assert not natural.strokes
-    for want in (1.9, 2.2, 2.5):
-        line = khatt.Line(THULUTH, 'الْإِعْلَامُ', want=want)
-        assert abs(line.right - line.left - want) < 0.03 and len(line.strokes) == 1
-    # it is never drawn out beyond what looks natural, and the text stays what it was
-    far = khatt.Line(THULUTH, 'الْإِعْلَامُ', want=9)
-    assert far.right - far.left < 3.4 and far.text == 'الْإِعْلَامُ'
-
-
-@pytest.mark.parametrize('hand', ['thuluth', 'naskh', 'kufi'])
-def test_every_sign_stays_with_its_letter(hand):
-    """a sign on the wrong side of its letter, or by another letter, would be another word"""
-    from core import khatt, letters
-
-    path = str(SKILL / 'fonts' / khatt.HANDS[hand].font)
-    under = {n for c, n in letters.font(path).chars.items() if c in (0x650, 0x64D)}
-    look = khatt.HANDS[hand].look
-    count = 0
-    for text in TITLES:
-        line = khatt.Line(path, text, khatt.Look(**{**look, 'fill': False}), stroke=khatt.HANDS[hand].stroke)
-        before = [p.middle() for p in line.signs]
-        line.finish()
-        ink = line.grid.lay(line.letters, line.look.pen)
-        for p, (x0, y0) in zip(line.signs, before):
-            count += 1
-            x, y = p.middle()
-            if not line.look.seat:
-                assert (x, y) == (x0, y0), f'{text}: {p.name} is not where the font has it'
-                continue
-            own = [q.box() for q in line.letters if q.at == p.at]
-            assert own, f'{text}: a sign without a letter'
-            away = max(0, min(b[0] for b in own) - x, x - max(b[2] for b in own))
-            assert away < 0.25, f'{text}: {p.name} stands {away:.2f} away from its letter'
-            assert p.over == (p.name not in under), f'{text}: {p.name} is on the wrong side'
-            assert p.over or y < y0 + 0.06, f'{text}: {p.name} was moved up'
-            me = line.grid.lay([p], line.look.sign_pen)
-            others = line.grid.lay([q for q in line.signs if q is not p], line.look.sign_pen)
-            assert not (me & (ink | others)).any(), f'{text}: {p.name} touches other ink'
-        # no two signs have changed places
-        for (p, a), (q, b) in itertools.combinations(zip(line.signs, before), 2):
-            if line.look.seat and p.over == q.over and 0.05 < abs(a[0] - b[0]) < 0.9:
-                assert (p.middle()[0] - q.middle()[0]) * (a[0] - b[0]) > 0, f'{text}: {p.name} and {q.name} changed places'
-    assert count > 90
-
-
-def test_the_dots_of_a_letter_never_move():
-    """some fonts keep the dots as marks, like the vowel signs. A dot that moves makes another letter"""
-    from core import khatt, letters
-
-    path = str(SKILL / 'fonts' / 'Qahiri_400Regular.ttf')
-    F = letters.font(path)
-    line = khatt.Line(path, 'بَيْتٌ', khatt.Look(pull=0.0, gap=0.0)).finish()
-    dots = [p for p in line.letters if p.name in F.marks]
-    assert dots, 'this font has its dots as marks'
-    raw = {(n, at): (x / F.upem, y / F.upem) for n, x, y, at, _ in letters.shape(path, 'بَيْتٌ')}
-    for p in dots:
-        x, y = raw[p.name, p.at]
-        assert abs(p.y - y) < 1e-6 and abs(p.x - x) < 1e-6
-
-
-def test_ornaments_fill_a_large_title_and_leave_small_lines_alone():
-    from core.cover import Front
-
-    front = Front(BOOKS['one word'], '', FONTS, '', 60)
-    front.compose()
-    title, second = front.lettering[0][0], front.lettering[1][0]
-    assert 12 < len(title.ornaments) < 60 and not second.ornaments
-    line = title
-    for p in line.ornaments:  # between the two straight lines, and on nothing else
-        x0, y0, x1, y1 = p.box()
-        assert y1 < line.top + 0.02 and y0 > line.foot - 0.02
-        assert not (line.grid.lay([p]) & (line.ink | line.grid.lay(line.signs, line.look.sign_pen))).any()
-    assert any(p.name == 'NameMe.715' for p in line.ornaments), 'the ain has no small ain under it'
-
-
-def test_the_title_can_stand_in_a_font_of_the_person(started, tmp_path, monkeypatch):
-    import tempfile
-
-    from core.book import Book
-    from core.cover import front_page
-
-    monkeypatch.setattr(tempfile, 'tempdir', str(tmp_path))
-    to = put_text(started)
-    draw = lambda: front_page(Book(str(to)).cfg, '', FONTS, str(to), 60)
-    usual = draw()
-    assert usual[:3] == b'\xff\xd8\xff'  # a JPEG picture
-    assert len(list((tmp_path / 'arabic-front-pages').iterdir())) == 1 and draw() == usual  # it is kept for the next time
-    settings = (to / 'book.toml').read_text(encoding='utf-8')
-    (to / 'book.toml').write_text(re.sub(r'(?m)^title_font = .*$', 'title_font = "mine.ttf"', settings), encoding='utf-8')
-    assert draw() == usual  # the file is not there
-    shutil.copy(SKILL / 'fonts' / 'ScheherazadeNew_700Bold.ttf', to / 'mine.ttf')
-    own = draw()
-    assert own != usual
-    (to / 'mine.ttf').write_bytes(b'this is not a font')
-    assert draw() == usual  # a file that cannot be used
-    for line in 'title_hand = "naskh"', 'front_colour = "#0E3B2E"':
-        key = line.split(' ')[0]
-        (to / 'book.toml').write_text(re.sub(rf'(?m)^{key} = .*$', line, settings), encoding='utf-8')
-        assert draw() != usual
-    (to / 'book.toml').write_text(re.sub(r'(?m)^front_colour = .*$', 'front_colour = "green"', settings), encoding='utf-8')
-    assert draw()[:3] == b'\xff\xd8\xff'  # a word that is no colour: the usual red
